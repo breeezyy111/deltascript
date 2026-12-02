@@ -71,6 +71,7 @@ At the `δ>` prompt you can also type these commands, as words with no brackets:
 | `explain split` | Explain a word or symbol with an example that's run for real |
 | `define hi print("Hi {args[0]}")` | Make your own command, then type `hi Max` |
 | `undefine hi` | Delete a command you made |
+| `hdisplay` / `hdisplay 30` | Movie-style "hacking" screen for 15 (or 30) seconds. Just for show: it only prints text. Ctrl-C stops it |
 | `exit` | Leave DeltaScript |
 
 Paths with spaces need quotes: `encrypt "my notes.txt"`.
@@ -335,6 +336,7 @@ deltascript/
   commands.py     prompt commands (add, color, encrypt, ...)
   help.py         help() and advhelp text
   crypto.py       file encryption
+  hacker.py       the hdisplay effect
   system.py       sleep / close terminal / clear screen
 examples/         sample programs
 tests/            unit tests

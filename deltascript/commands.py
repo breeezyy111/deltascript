@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import sys
+import time
 
 from . import crypto
 from .errors import DeltaError, DeltaSyntaxError, format_error
@@ -54,6 +55,7 @@ class Shell:
         self.interp = interp
         self.store_path = store_path
         self.color = None
+        self.sleep_func = time.sleep
         self.user_commands = self.load_user_commands()
         self.commands = {
             "help": self.cmd_help,
@@ -70,6 +72,7 @@ class Shell:
             "define": self.cmd_define,
             "undefine": self.cmd_undefine,
             "explain": self.cmd_explain,
+            "hdisplay": self.cmd_hdisplay,
         }
 
     # -- recognising commands --------------------------------------------
@@ -249,6 +252,17 @@ class Shell:
         except SystemActionError as err:
             raise CommandError(str(err))
         return EXIT
+
+    def cmd_hdisplay(self, args):
+        from . import hacker
+        seconds = 15
+        if args:
+            seconds = _parse_number(args[0])
+            if seconds is None or seconds <= 0:
+                raise CommandError("usage: hdisplay [seconds]   e.g. hdisplay 30")
+        hacker.run(self.out, seconds, sleep=self.sleep_func,
+                   clear=lambda: self.system.clear_screen(self.out))
+        self.out.write(self.color_code())
 
     def cmd_add(self, args):
         if not args:
