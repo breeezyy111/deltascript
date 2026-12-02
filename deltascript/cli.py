@@ -46,8 +46,23 @@ def needs_more_input(source):
     return depth > 0
 
 
+SHELL_WORDS = ("py", "python", "python3", "delta", "pip", "cd", "dir", "ls", "git")
+
+
+def looks_like_shell_command(line):
+    """Spot terminal commands typed into the REPL by mistake."""
+    words = line.split()
+    if not words or words[0].lower() not in SHELL_WORDS:
+        return False
+    if len(words) < 2:
+        return False
+    arg = words[1][0]
+    return arg.isalnum() or arg in "-\\/~"
+
+
 def repl():
-    print(f"DeltaScript {__version__}. Type 'exit' or press Ctrl-D to quit.")
+    quit_key = "Ctrl-Z then Enter" if sys.platform == "win32" else "Ctrl-D"
+    print(f"DeltaScript {__version__}. Type 'exit' or press {quit_key} to quit.")
     interp = Interpreter()
     buffer = []
     while True:
@@ -62,6 +77,10 @@ def repl():
             continue
         if not buffer and line.strip() in ("exit", "quit"):
             return 0
+        if not buffer and looks_like_shell_command(line):
+            print("That looks like a terminal command, but you're inside DeltaScript.\n"
+                  "Type 'exit' to go back to your terminal, then run it there.")
+            continue
         buffer.append(line)
         source = "\n".join(buffer)
         if needs_more_input(source):

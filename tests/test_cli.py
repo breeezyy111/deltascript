@@ -52,5 +52,13 @@ class TestCLI(unittest.TestCase):
         self.assertIn("still alive", result.stdout)
 
 
+class TestShellCommandHint(unittest.TestCase):
+    def test_hint(self):
+        result = delta(stdin="py -m deltascript --help\nlet py = 2\npy * 3\n")
+        self.assertIn("looks like a terminal command", result.stdout)
+        self.assertIn("6", result.stdout)
+        self.assertNotIn("syntax error", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
