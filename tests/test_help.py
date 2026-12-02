@@ -1,6 +1,5 @@
 import unittest
 
-from deltascript import Interpreter
 from deltascript.help import DOCS, help_text
 from deltascript.stdlib import GLOBALS, LIST_METHODS, MAP_METHODS, STRING_METHODS
 from tests.helpers import DeltaTestCase, run

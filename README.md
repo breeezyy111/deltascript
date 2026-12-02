@@ -52,6 +52,36 @@ delta script.ds arg1 arg2
 
 Script arguments are available in the global `args` list.
 
+## Prompt commands
+
+At the `δ>` prompt you can also type these commands, as words with no brackets:
+
+| Command | What it does |
+|---|---|
+| `help` / `help split` | Overview, or help on one topic |
+| `advhelp` | Full reference: every command, keyword, function and method |
+| `add 2 3.5 10` | Add numbers and print the total |
+| `color red` | Color what you type and what's printed (`color` lists colors, `color reset` undoes it) |
+| `clear` | Clear the screen and scrollback of this terminal tab |
+| `term` | Close this terminal tab |
+| `sleep` | Put the computer to sleep immediately |
+| `encrypt notes.txt` | Lock a file with a password, creating `notes.txt.dsenc` |
+| `decrypt notes.txt` | Unlock `notes.txt.dsenc` back into `notes.txt` |
+| `-z erase notes.txt` | Empty a file (asks first; can't be undone) |
+| `exit` | Leave DeltaScript |
+
+Paths with spaces need quotes: `encrypt "my notes.txt"`.
+
+These are prompt-only. In code, `sleep(2)` still pauses for 2 seconds, and
+if you make a variable named `add` or `color`, writing `add = 5` or
+`add(1, 2)` uses your variable.
+
+Encryption uses PBKDF2-SHA256 to turn the password into keys, a BLAKE2b
+stream cipher, and an HMAC-SHA256 check that catches wrong passwords and
+changed files. It's built from standard parts but hasn't been independently
+audited, so don't rely on it for high-stakes secrets. **A forgotten password
+can't be recovered.**
+
 ## Language tour
 
 ### Basics
@@ -264,6 +294,10 @@ deltascript/
   values.py       runtime values, operators, equality, printing
   stdlib.py       built-in functions and methods
   cli.py          command line and REPL
+  commands.py     prompt commands (add, color, encrypt, ...)
+  help.py         help() and advhelp text
+  crypto.py       file encryption
+  system.py       sleep / close terminal / clear screen
 examples/         sample programs
 tests/            unit tests
 ```

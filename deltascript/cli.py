@@ -1,8 +1,10 @@
 """Command-line entry point: run a .ds file, or start the REPL."""
 
+import os
 import sys
 
 from . import __version__
+from .commands import EXIT, RESET, CommandError, Shell
 from .errors import DeltaError, DeltaSyntaxError, format_error
 from .interpreter import _NOTHING, ExitSignal, Interpreter
 from .lexer import Lexer
@@ -60,48 +62,71 @@ def looks_like_shell_command(line):
     return arg.isalnum() or arg in "-\\/~"
 
 
-def repl():
+def repl(shell=None):
+    if sys.platform == "win32":
+        os.system("")  # turns on color support in older Windows consoles
+    shell = shell or Shell()
     quit_key = "Ctrl-Z then Enter" if sys.platform == "win32" else "Ctrl-D"
     print(f"DeltaScript {__version__}. Type 'help' for help, 'exit' or {quit_key} to quit.")
     interp = Interpreter()
     buffer = []
-    while True:
-        try:
-            line = input("... " if buffer else "δ> ")
-        except EOFError:
-            print()
-            return 0
-        except KeyboardInterrupt:
-            print()
+    try:
+        while True:
+            try:
+                line = input(shell.prompt("... " if buffer else "δ> "))
+            except EOFError:
+                print()
+                return 0
+            except KeyboardInterrupt:
+                print()
+                buffer = []
+                continue
+            stripped = line.strip()
+            if not buffer:
+                if stripped in ("exit", "quit"):
+                    return 0
+                if stripped == "help()":
+                    stripped = line = "help"
+                if shell.is_command(stripped):
+                    try:
+                        if shell.run(stripped) is EXIT:
+                            return 0
+                    except CommandError as err:
+                        print(f"error: {err}")
+                    except OSError as err:
+                        print(f"error: {err.strerror or err}")
+                    except KeyboardInterrupt:
+                        print("\ncancelled")
+                    except EOFError:
+                        print("\ncancelled")
+                    continue
+                if looks_like_shell_command(line):
+                    print("That looks like a terminal command, but you're inside DeltaScript.\n"
+                          "Type 'exit' to go back to your terminal, then run it there.")
+                    continue
+            buffer.append(line)
+            source = "\n".join(buffer)
+            if needs_more_input(source):
+                continue
             buffer = []
-            continue
-        if not buffer and line.strip() in ("exit", "quit"):
-            return 0
-        if not buffer and line.strip() in ("help", "help()", "?"):
-            line = "help()"
-        if not buffer and looks_like_shell_command(line):
-            print("That looks like a terminal command, but you're inside DeltaScript.\n"
-                  "Type 'exit' to go back to your terminal, then run it there.")
-            continue
-        buffer.append(line)
-        source = "\n".join(buffer)
-        if needs_more_input(source):
-            continue
-        buffer = []
-        if not source.strip():
-            continue
-        try:
-            result = interp.run_repl(source)
-        except DeltaError as err:
-            print(format_error(err, source, "<repl>"))
-            continue
-        except ExitSignal as sig:
-            return sig.code
-        except KeyboardInterrupt:
-            print("\ninterrupted")
-            continue
-        if result is not _NOTHING and result is not None:
-            print(repr_value(result))
+            if not source.strip():
+                continue
+            try:
+                result = interp.run_repl(source)
+            except DeltaError as err:
+                print(format_error(err, source, "<repl>"))
+                continue
+            except ExitSignal as sig:
+                return sig.code
+            except KeyboardInterrupt:
+                print("\ninterrupted")
+                continue
+            if result is not _NOTHING and result is not None:
+                print(repr_value(result))
+    finally:
+        if shell.color:
+            sys.stdout.write(RESET)
+            sys.stdout.flush()
 
 
 def main(argv=None):

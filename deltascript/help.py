@@ -18,8 +18,37 @@ Topics:
   help("list")       list methods        help("string")  string methods
   help("map")        map methods         help("math")    the math module
 
-Run a file from your terminal (not this prompt):  py -m deltascript file.ds
-Leave this prompt: type exit"""
+Prompt commands (type these at δ>, no brackets needed):
+  help [topic]        this help            advhelp           everything, in detail
+  add 2 3 4           add numbers          color red         change text color
+  clear               clear the screen     term              close this terminal tab
+  encrypt FILE        lock a file          decrypt FILE      unlock a file
+  -z erase FILE       empty a file         sleep             put the computer to sleep
+  exit                leave DeltaScript
+
+Run a file from your terminal (not this prompt):  py -m deltascript file.ds"""
+
+PROMPT_COMMANDS = [
+    ("help", "Show the overview. 'help split' or help(\"split\") explains one thing."),
+    ("advhelp", "Show this full reference."),
+    ("add <n> <n> ...", "Add numbers and print the total: add 2 3.5 10 prints 15.5."),
+    ("color <name>", "Change the color of what you type and what's printed. 'color' lists colors; 'color reset' goes back to normal."),
+    ("clear", "Clear the screen and the scrollback in this terminal tab."),
+    ("term", "Close this terminal tab (and the shell running in it)."),
+    ("sleep", "Put the computer to sleep immediately. (In code, sleep(seconds) pauses instead.)"),
+    ("encrypt <file>", "Lock a file with a password. Creates <file>.dsenc and asks whether to delete the original."),
+    ("decrypt <file>", "Unlock a .dsenc file with its password, restoring the original file."),
+    ("-z erase <file>", "Empty a file, after asking you to confirm. Can't be undone."),
+    ("exit", "Leave DeltaScript. Ctrl-D (Mac/Linux) or Ctrl-Z then Enter (Windows) also works."),
+]
+
+COMMAND_LINE = [
+    ("py -m deltascript", "Start the δ> prompt."),
+    ("py -m deltascript file.ds [args...]", "Run a file. Extra words go into the 'args' list."),
+    ("py -m deltascript -e \"code\"", "Run one line of code."),
+    ("py -m deltascript --help", "Show command-line options."),
+    ("py -m deltascript --version", "Show the version."),
+]
 
 GUIDES = {
     "basics": """\
@@ -287,6 +316,34 @@ def value_help(value):
     if type(value) is dict:
         return type_help("map")
     return f"This is a {kind}. Try help(\"basics\") or help(\"operators\")."
+
+
+def advanced_help():
+    def section(title, rows):
+        lines = [title, "=" * len(title)]
+        for usage, text in rows:
+            lines.append(f"  {usage}")
+            lines.append(f"      {text}")
+        return "\n".join(lines)
+
+    def docs(keys):
+        return [DOCS[key] for key in keys]
+
+    keywords = sorted(k for k in DOCS if k in _KEYWORDS)
+    functions = sorted(k for k in DOCS if "." not in k and k not in _KEYWORDS)
+    parts = [
+        "DeltaScript advanced help",
+        section("Prompt commands (at δ>)", PROMPT_COMMANDS),
+        section("Terminal commands (PowerShell / cmd)", COMMAND_LINE),
+        GUIDES["basics"],
+        GUIDES["operators"],
+        section("Keywords", docs(keywords)),
+        section("Built-in functions", docs(functions)),
+        section("List methods", docs(sorted(k for k in DOCS if k.startswith("list.")))),
+        section("String methods", docs(sorted(k for k in DOCS if k.startswith("string.")))),
+        section("Map methods", docs(sorted(k for k in DOCS if k.startswith("map.")))),
+    ]
+    return "\n\n".join(parts)
 
 
 def help_text(*args):
