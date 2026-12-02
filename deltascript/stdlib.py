@@ -78,6 +78,12 @@ def _print(interp, *args):
     interp.out.write(" ".join(to_str(a) for a in args) + "\n")
 
 
+@builtin("help", 0, 1)
+def _help(interp, *args):
+    from .help import help_text
+    interp.out.write(help_text(*args) + "\n")
+
+
 @builtin("input", 0, 1)
 def _input(interp, prompt=""):
     try:

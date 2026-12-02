@@ -31,6 +31,8 @@ python3 -m deltascript
 ```
 
 The second command, with no file, starts an interactive prompt (REPL).
+Type `help` there for a guide, `help("split")` to explain one function or
+method, or `help([1, 2])` to see what you can do with a value.
 
 To get a `delta` command on your PATH:
 
@@ -198,6 +200,7 @@ runtime error: cannot add number and string (use str() or "{...}" interpolation 
 
 | Function | Description |
 |----------|-------------|
+| `help()`, `help("topic")`, `help(value)` | built-in help: overview, one topic, or what a value can do |
 | `print(...)` | print values separated by spaces |
 | `input(prompt?)` | read a line from the user (`nil` at end of input) |
 | `len(x)` | length of a string, list, map or range |

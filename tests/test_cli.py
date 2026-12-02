@@ -59,6 +59,10 @@ class TestShellCommandHint(unittest.TestCase):
         self.assertIn("6", result.stdout)
         self.assertNotIn("syntax error", result.stdout)
 
+    def test_bare_help_in_repl(self):
+        result = delta(stdin="help\n")
+        self.assertIn("DeltaScript help", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

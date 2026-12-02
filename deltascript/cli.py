@@ -62,7 +62,7 @@ def looks_like_shell_command(line):
 
 def repl():
     quit_key = "Ctrl-Z then Enter" if sys.platform == "win32" else "Ctrl-D"
-    print(f"DeltaScript {__version__}. Type 'exit' or press {quit_key} to quit.")
+    print(f"DeltaScript {__version__}. Type 'help' for help, 'exit' or {quit_key} to quit.")
     interp = Interpreter()
     buffer = []
     while True:
@@ -77,6 +77,8 @@ def repl():
             continue
         if not buffer and line.strip() in ("exit", "quit"):
             return 0
+        if not buffer and line.strip() in ("help", "help()", "?"):
+            line = "help()"
         if not buffer and looks_like_shell_command(line):
             print("That looks like a terminal command, but you're inside DeltaScript.\n"
                   "Type 'exit' to go back to your terminal, then run it there.")
