@@ -1,0 +1,27 @@
+// Named functions, recursion, and short `=>` functions.
+fn fib(n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+print("fib(20) = {fib(20)}")
+
+let square = fn(x) => x * x
+print([1, 2, 3, 4].map(square))
+
+// Closures remember the variables around them.
+fn make_counter() {
+    let count = 0
+    return fn() {
+        count += 1
+        return count
+    }
+}
+
+let next = make_counter()
+next()
+next()
+print("counter is at {next()}")
+
+// Functions are values: pass them around.
+fn twice(f, x) => f(f(x))
+print(twice(fn(n) => n + 10, 1))

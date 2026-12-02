@@ -1,0 +1,281 @@
+# DeltaScript
+
+A small, friendly scripting language with brace syntax, closures, string
+interpolation, and a useful standard library. The interpreter is written in
+plain Python with no dependencies.
+
+```js
+fn greet(name) {
+    return "Hello, {name}!"
+}
+
+let people = ["Ada", "Grace", "Linus"]
+for i, person in people {
+    print("{i + 1}. {greet(person)}")
+}
+
+let evens = (1..=10).filter(fn(n) => n % 2 == 0)
+print("evens: {evens}, total: {evens.sum()}")
+```
+
+## Getting started
+
+Requires Python 3.10+.
+
+```bash
+python3 -m deltascript examples/hello.ds
+```
+
+```bash
+python3 -m deltascript
+```
+
+The second command, with no file, starts an interactive prompt (REPL).
+
+To get a `delta` command on your PATH:
+
+```bash
+pip install -e .
+```
+
+Other options:
+
+```bash
+delta -e 'print(2 ** 10)'
+```
+
+```bash
+delta script.ds arg1 arg2
+```
+
+Script arguments are available in the global `args` list.
+
+## Language tour
+
+### Basics
+
+```js
+// line comment
+/* block comment */
+
+let x = 10          // variable
+const LIMIT = 100   // constant: reassigning it is an error
+x += 5              // also -=, *=, /=, %=, **=
+let nothing         // starts as nil
+```
+
+Statements end at a newline; `;` is optional and lets you put several on one
+line. Inside `( )`, `[ ]` and `{ }` map literals, newlines are ignored, so long
+expressions can wrap. A line starting with `.` continues a method chain.
+
+### Types
+
+| Type       | Examples                          |
+|------------|-----------------------------------|
+| `number`   | `42`, `3.14`, `1_000_000`, `2e-3` |
+| `string`   | `"double {interpolated}"`, `'single, raw braces'` |
+| `bool`     | `true`, `false`                   |
+| `nil`      | `nil`                             |
+| `list`     | `[1, "two", [3]]`                 |
+| `map`      | `{name: "Ada", "key with space": 1, [expr]: 2}` |
+| `range`    | `0..5` (0 to 4), `0..=5` (0 to 5) |
+| `function` | `fn(x) => x * 2`                  |
+
+Only `nil` and `false` are falsy. `0`, `""` and `[]` are truthy.
+
+`/` gives a whole number when the division is exact (`6 / 2` is `3`) and a
+decimal otherwise (`7 / 2` is `3.5`).
+
+### Operators
+
+From loosest to tightest binding:
+
+| Operators                     | Meaning |
+|-------------------------------|---------|
+| `=` `+=` `-=` `*=` `/=` `%=` `**=` | assignment |
+| `cond ? a : b`                | ternary |
+| `or` / `\|\|`                 | logical or (returns an operand) |
+| `and` / `&&`                  | logical and (returns an operand) |
+| `not`                         | logical not |
+| `==` `!=`                     | deep equality |
+| `<` `<=` `>` `>=` `in`        | comparison, membership |
+| `..` `..=`                    | ranges |
+| `+` `-`                       | add / concatenate strings and lists |
+| `*` `/` `%`                   | multiply (`"ab" * 3`, `[0] * 5`), divide, modulo |
+| `-x` `!x`                     | negate, not |
+| `**`                          | power (right-associative) |
+| `f()` `a[i]` `a.b`            | call, index, field / method |
+
+### Strings
+
+Double-quoted strings interpolate any expression inside `{ }`:
+
+```js
+let n = 3
+print("{n} squared is {n * n}")   // 3 squared is 9
+print("literal brace: \{")         // escape with \{
+print('single quotes: {not interpolated}')
+```
+
+Escapes: `\n \t \r \0 \\ \" \' \{ \}`.
+
+### Control flow
+
+```js
+if score >= 90 {
+    print("A")
+} else if score >= 80 {
+    print("B")
+} else {
+    print("C")
+}
+
+while running { ... }
+
+for item in list { ... }
+for i, item in list { ... }      // index and value
+for key, value in map { ... }
+for i in 0..10 { ... }
+for ch in "text" { ... }
+```
+
+`break` and `continue` work in both kinds of loop.
+
+### Functions
+
+```js
+fn add(a, b) {
+    return a + b
+}
+
+fn square(x) => x * x            // single-expression body
+
+let triple = fn(x) => x * 3      // anonymous function
+
+fn make_counter() {              // closures capture variables
+    let count = 0
+    return fn() {
+        count += 1
+        return count
+    }
+}
+```
+
+A function without `return` returns `nil`. Calling with the wrong number of
+arguments is an error.
+
+### Errors
+
+`throw` any value. `catch` receives the thrown value, or a message string
+for built-in runtime errors.
+
+```js
+try {
+    throw {code: 404, message: "not found"}
+} catch err {
+    print(err.code)
+}
+
+try {
+    print([1, 2][5])
+} catch message {
+    print(message)   // index 5 out of range for list of length 2
+}
+```
+
+Uncaught errors stop the program and point at the line:
+
+```
+runtime error: cannot add number and string (use str() or "{...}" interpolation to build strings)
+  --> script.ds:3
+   |
+ 3 | print(total + " points")
+```
+
+## Standard library
+
+### Global functions
+
+| Function | Description |
+|----------|-------------|
+| `print(...)` | print values separated by spaces |
+| `input(prompt?)` | read a line from the user (`nil` at end of input) |
+| `len(x)` | length of a string, list, map or range |
+| `type(x)` | `"number"`, `"string"`, `"bool"`, `"nil"`, `"list"`, `"map"`, `"range"`, `"function"` |
+| `str(x)` / `repr(x)` | convert to a string / to a source-like string |
+| `num(x)` / `int(x)` / `bool(x)` | conversions (`num("3.5")`, `int(3.9)` is `3`) |
+| `list(x)` | list from a string, range or map keys |
+| `range(end)`, `range(start, end, step?)` | a range |
+| `abs` `floor` `ceil` `sqrt` `round(x, digits?)` | math (`round` rounds halves away from zero) |
+| `min(...)` `max(...)` `sum(list)` | accept several numbers or one list |
+| `random()` `random_int(lo, hi)` `choice(list)` | randomness |
+| `chr(n)` `ord(c)` | character codes |
+| `time()` `sleep(seconds)` | clock |
+| `read_file(path)` `write_file(path, text)` | files |
+| `assert(cond, message?)` | throw if `cond` is falsy |
+| `exit(code?)` | stop the program |
+
+`math` holds `pi`, `e`, `tau`, `inf`, `sin`, `cos`, `tan`, `asin`, `acos`,
+`atan`, `atan2`, `hypot`, `exp`, `log`, `log10`, `log2`, plus the rounding
+helpers above.
+
+### List methods
+
+`push(x)`, `pop()`, `insert(i, x)`, `remove_at(i)`, `remove(x)`,
+`extend(list)`, `clear()`. These change the list.
+
+`len()`, `is_empty()`, `contains(x)`, `index_of(x)`, `first()`, `last()`,
+`slice(start, end?)`, `copy()`, `reverse()`, `sort(key_fn?)`, `join(sep?)`,
+`sum()`, `map(fn)`, `filter(fn)`, `each(fn)`, `reduce(fn, start?)`,
+`find(fn)`, `any(fn)`, `all(fn)`. These return new values. Note that
+`sort()` and `reverse()` return a new list and leave the original alone.
+
+Callbacks may take `(item)` or `(item, index)`. Ranges support the same
+methods: `(1..=5).map(fn(n) => n * n)`.
+
+### String methods
+
+`len()`, `is_empty()`, `upper()`, `lower()`, `trim()`, `split(sep?)`,
+`lines()`, `chars()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
+`index_of(s)`, `replace(old, new)`, `slice(start, end?)`, `repeat(n)`,
+`reverse()`, `pad_left(width, fill?)`, `pad_right(width, fill?)`.
+
+Strings can't be changed in place; these methods return new strings.
+
+### Map methods
+
+`len()`, `is_empty()`, `keys()`, `values()`, `items()`, `has(key)`,
+`get(key, default?)`, `remove(key)`, `copy()`, `merge(other)`, `clear()`.
+
+`map.field` reads a key (or `nil` if missing); a real key always wins over a
+method of the same name. Reading a missing key with `map[key]` also gives `nil`.
+
+## Project layout
+
+```
+deltascript/
+  lexer.py        source text -> tokens
+  parser.py       tokens -> syntax tree (Pratt parser)
+  nodes.py        syntax tree node types
+  interpreter.py  tree-walking evaluator, scopes, control flow
+  values.py       runtime values, operators, equality, printing
+  stdlib.py       built-in functions and methods
+  cli.py          command line and REPL
+examples/         sample programs
+tests/            unit tests
+```
+
+## Running the tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+## Ideas for next steps
+
+- `import "other.ds"` modules
+- default and rest parameters: `fn f(a, b = 2, ...rest)`
+- classes or structs with methods
+- `match` expressions
+- a bytecode VM for speed
+- a syntax-highlighting extension for editors

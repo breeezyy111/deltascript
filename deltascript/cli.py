@@ -1,0 +1,108 @@
+"""Command-line entry point: run a .ds file, or start the REPL."""
+
+import sys
+
+from . import __version__
+from .errors import DeltaError, DeltaSyntaxError, format_error
+from .interpreter import _NOTHING, ExitSignal, Interpreter
+from .lexer import Lexer
+from .values import repr_value
+
+USAGE = """usage: delta [file.ds [args...]]
+       delta -e "code"
+       delta --version
+
+With no file, starts an interactive prompt."""
+
+
+def run_source(source, filename, argv):
+    interp = Interpreter(argv=argv)
+    try:
+        interp.run(source)
+    except DeltaError as err:
+        sys.stdout.flush()
+        print(format_error(err, source, filename), file=sys.stderr)
+        return 1
+    except ExitSignal as sig:
+        return sig.code
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+    return 0
+
+
+def needs_more_input(source):
+    """True if the REPL should keep reading lines (unclosed brackets or strings)."""
+    try:
+        tokens = Lexer(source).tokenize()
+    except DeltaSyntaxError as err:
+        return err.message.startswith("unterminated")
+    depth = 0
+    for tok in tokens:
+        if tok.type in ("(", "[", "{"):
+            depth += 1
+        elif tok.type in (")", "]", "}"):
+            depth -= 1
+    return depth > 0
+
+
+def repl():
+    print(f"DeltaScript {__version__}. Type 'exit' or press Ctrl-D to quit.")
+    interp = Interpreter()
+    buffer = []
+    while True:
+        try:
+            line = input("... " if buffer else "δ> ")
+        except EOFError:
+            print()
+            return 0
+        except KeyboardInterrupt:
+            print()
+            buffer = []
+            continue
+        if not buffer and line.strip() in ("exit", "quit"):
+            return 0
+        buffer.append(line)
+        source = "\n".join(buffer)
+        if needs_more_input(source):
+            continue
+        buffer = []
+        if not source.strip():
+            continue
+        try:
+            result = interp.run_repl(source)
+        except DeltaError as err:
+            print(format_error(err, source, "<repl>"))
+            continue
+        except ExitSignal as sig:
+            return sig.code
+        except KeyboardInterrupt:
+            print("\ninterrupted")
+            continue
+        if result is not _NOTHING and result is not None:
+            print(repr_value(result))
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        return repl()
+    first = argv[0]
+    if first in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    if first in ("-v", "--version"):
+        print(f"DeltaScript {__version__}")
+        return 0
+    if first == "-e":
+        if len(argv) < 2:
+            print(USAGE, file=sys.stderr)
+            return 2
+        return run_source(argv[1], "<-e>", argv[2:])
+    try:
+        with open(first, encoding="utf-8") as f:
+            source = f.read()
+    except OSError as err:
+        print(f"delta: cannot open '{first}': {err.strerror}", file=sys.stderr)
+        return 2
+    return run_source(source, first, argv[1:])

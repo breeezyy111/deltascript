@@ -1,0 +1,23 @@
+// Sieve of Eratosthenes.
+fn primes_up_to(limit) {
+    let is_prime = [true] * (limit + 1)
+    is_prime[0] = false
+    is_prime[1] = false
+
+    let p = 2
+    while p * p <= limit {
+        if is_prime[p] {
+            let multiple = p * p
+            while multiple <= limit {
+                is_prime[multiple] = false
+                multiple += p
+            }
+        }
+        p += 1
+    }
+    return (0..=limit).filter(fn(n) => is_prime[n])
+}
+
+let found = primes_up_to(100)
+print("{found.len()} primes below 100:")
+print(found.join(" "))

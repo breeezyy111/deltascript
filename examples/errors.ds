@@ -1,0 +1,23 @@
+// throw any value; catch it with try/catch.
+fn divide(a, b) {
+    if b == 0 {
+        throw { code: "DIV_ZERO", message: "cannot divide {a} by zero" }
+    }
+    return a / b
+}
+
+try {
+    print(divide(10, 4))
+    print(divide(1, 0))
+    print("never printed")
+} catch err {
+    print("caught {err.code}: {err.message}")
+}
+
+// Runtime errors are caught as their message string.
+try {
+    let xs = [1, 2, 3]
+    print(xs[10])
+} catch message {
+    print("oops: {message}")
+}

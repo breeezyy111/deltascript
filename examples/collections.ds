@@ -1,0 +1,37 @@
+// Lists
+let scores = [88, 92, 75, 64, 99]
+scores.push(81)
+
+print("scores:  {scores}")
+print("sorted:  {scores.sort()}")
+print("passing: {scores.filter(fn(s) => s >= 80)}")
+print("average: {round(scores.sum() / scores.len(), 1)}")
+print("best:    {max(scores)}")
+
+// Maps
+let person = {
+    name: "Ada",
+    langs: ["English", "French"],
+    born: 1815,
+}
+person.title = "Countess of Lovelace"
+
+for key, value in person {
+    print("  {key.pad_right(6)} {value}")
+}
+
+// Counting words with a map
+let text = "the quick brown fox jumps over the lazy dog the end"
+let counts = {}
+for word in text.split() {
+    counts[word] = counts.get(word, 0) + 1
+}
+let top = counts.items().sort(fn(pair) => -pair[1]).first()
+print("most common word: '{top[0]}' ({top[1]} times)")
+
+// Method chaining across lines
+let result = (1..=10)
+    .map(fn(n) => n * n)
+    .filter(fn(n) => n % 2 == 0)
+    .join(", ")
+print("even squares: {result}")

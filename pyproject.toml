@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deltascript"
+version = "0.1.0"
+description = "DeltaScript: a small, friendly scripting language"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+delta = "deltascript.cli:main"
+
+[tool.setuptools]
+packages = ["deltascript"]
