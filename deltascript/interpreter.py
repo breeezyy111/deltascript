@@ -104,17 +104,19 @@ class Interpreter:
         """Parse and run a whole program in the global scope."""
         self.execute_program(parse(source))
 
-    def run_repl(self, source):
+    def run_repl(self, source, env=None):
         """Run source; return the value of a trailing expression statement (or _NOTHING)."""
+        env = env or self.globals
         stmts = parse(source)
         if stmts and isinstance(stmts[-1], n.ExprStmt):
-            self.execute_program(stmts[:-1])
-            return self._guard(lambda: self.eval(stmts[-1].expr, self.globals))
-        self.execute_program(stmts)
+            self.execute_program(stmts[:-1], env)
+            return self._guard(lambda: self.eval(stmts[-1].expr, env))
+        self.execute_program(stmts, env)
         return _NOTHING
 
-    def execute_program(self, stmts):
-        self._guard(lambda: self.exec_block(stmts, self.globals))
+    def execute_program(self, stmts, env=None):
+        env = env or self.globals
+        self._guard(lambda: self.exec_block(stmts, env))
 
     def _guard(self, thunk):
         try:

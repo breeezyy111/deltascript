@@ -1,4 +1,7 @@
+import io
 import unittest
+
+from deltascript import Interpreter
 
 from deltascript.help import DOCS, help_text
 from deltascript.stdlib import GLOBALS, LIST_METHODS, MAP_METHODS, STRING_METHODS
@@ -62,6 +65,55 @@ class TestHelpOutput(DeltaTestCase):
 
     def test_help_text_direct(self):
         self.assertEqual(help_text(), help_text(""))
+
+
+class TestExplain(unittest.TestCase):
+    def test_every_word_has_an_example(self):
+        from deltascript.help import EXAMPLES, OPERATOR_DOCS
+        for key in list(DOCS) + list(OPERATOR_DOCS):
+            self.assertIn(key, EXAMPLES, f"explain has no example for {key}")
+
+    def test_examples_run_without_errors(self):
+        from deltascript.help import EXAMPLES, NO_RUN, run_example
+        for key, code in EXAMPLES.items():
+            if key in NO_RUN:
+                continue
+            with self.subTest(key=key):
+                lines = run_example(code)
+                self.assertTrue(lines, f"example for {key} produced nothing")
+                self.assertFalse(lines[0].startswith("error:"), f"{key}: {lines}")
+
+    def test_examples_parse(self):
+        from deltascript import parse
+        from deltascript.help import EXAMPLES
+        for key, code in EXAMPLES.items():
+            with self.subTest(key=key):
+                parse(code)
+
+    def test_explain_output(self):
+        from deltascript.help import explain_text
+        out = explain_text("split")
+        self.assertIn("string method", out)
+        self.assertIn('["a", "b", "c"]', out)
+        self.assertIn("list method", explain_text("slice"))
+        self.assertIn("string method", explain_text("slice"))
+        self.assertIn("[1, 2, 3]", explain_text(".."))
+        self.assertIn("keyword", explain_text("for"))
+        self.assertIn("keyword", explain_text("&&"))
+        self.assertIn("Did you mean 'split'", explain_text("splt"))
+        self.assertIn("usage", explain_text(""))
+        self.assertNotIn("Result", explain_text("input"))   # not run: it would wait for typing
+
+    def test_explain_user_things(self):
+        from deltascript.help import explain_text
+        interp = Interpreter(out=io.StringIO())
+        interp.run("let scores = [1, 2]\nfn greet(name) => name")
+        self.assertIn("your variable", explain_text("scores", interp))
+        self.assertIn("[1, 2]", explain_text("scores", interp))
+        self.assertIn("greet(name)", explain_text("greet", interp))
+        self.assertIn("your command", explain_text("hi", interp, {"hi": "print(1)"}))
+        # A built-in isn't reported as "your variable"
+        self.assertIn("built-in function", explain_text("print", interp))
 
 
 if __name__ == "__main__":

@@ -24,7 +24,8 @@ Prompt commands (type these at δ>, no brackets needed):
   clear               clear the screen     term              close this terminal tab
   encrypt FILE        lock a file          decrypt FILE      unlock a file
   -z erase FILE       empty a file         sleep             put the computer to sleep
-  exit                leave DeltaScript
+  explain WORD        explain + example    define NAME CODE  make your own command
+  undefine NAME       delete your command  exit              leave DeltaScript
 
 Run a file from your terminal (not this prompt):  py -m deltascript file.ds"""
 
@@ -39,8 +40,13 @@ PROMPT_COMMANDS = [
     ("encrypt <file>", "Lock a file with a password. Creates <file>.dsenc and asks whether to delete the original."),
     ("decrypt <file>", "Unlock a .dsenc file with its password, restoring the original file."),
     ("-z erase <file>", "Empty a file, after asking you to confirm. Can't be undone."),
+    ("explain <word>", "Explain a keyword, function, method, symbol, or your own command or variable, with a worked example."),
+    ("define <name> <code>", "Make your own command. Typing '<name> a b' runs the code with args = [\"a\", \"b\"]. Saved for next time. 'define' alone lists yours."),
+    ("undefine <name>", "Delete a command you made with define."),
     ("exit", "Leave DeltaScript. Ctrl-D (Mac/Linux) or Ctrl-Z then Enter (Windows) also works."),
 ]
+
+PROMPT_COMMAND_DOCS = {usage.split()[0]: (usage, text) for usage, text in PROMPT_COMMANDS}
 
 COMMAND_LINE = [
     ("py -m deltascript", "Start the δ> prompt."),
@@ -284,6 +290,9 @@ def topic_help(topic):
         return type_help(key)
     if key in DOCS:
         return _entry(key)
+    if key in PROMPT_COMMAND_DOCS:
+        usage, text = PROMPT_COMMAND_DOCS[key]
+        return f"{usage}   (prompt command)\n  {text}"
     if key.startswith("math."):
         return _entry("math")
 
@@ -353,3 +362,288 @@ def help_text(*args):
     if type(value) is str:
         return topic_help(value)
     return value_help(value)
+
+
+# -- explain -------------------------------------------------------------
+
+OPERATOR_DOCS = {
+    "+": ("a + b", "Adds numbers, or joins two strings or two lists."),
+    "-": ("a - b", "Subtracts. Put it in front of a number to make it negative."),
+    "*": ("a * b", "Multiplies. A string or list times a number repeats it."),
+    "/": ("a / b", "Divides. Gives a whole number when it divides exactly."),
+    "%": ("a % b", "The remainder after dividing. Handy for 'is this even?'."),
+    "**": ("a ** b", "Raises a to the power b."),
+    "==": ("a == b", "True if both sides are equal. Lists and maps compare their contents."),
+    "!=": ("a != b", "True if the two sides are different."),
+    "<": ("a < b", "True if a is smaller. Works on numbers and on strings (alphabetical)."),
+    ">": ("a > b", "True if a is bigger."),
+    "<=": ("a <= b", "True if a is smaller or equal."),
+    ">=": ("a >= b", "True if a is bigger or equal."),
+    "..": ("start..end", "A range of whole numbers from start up to, but not including, end."),
+    "..=": ("start..=end", "A range of whole numbers from start up to and including end."),
+    "?": ("cond ? a : b", "Picks a if the condition is true, otherwise b."),
+    "=>": ("fn(x) => expr", "A short function whose body is one expression."),
+    "=": ("name = value", "Changes a variable (create it first with let)."),
+    "+=": ("x += n", "Shortcut for x = x + n. Also -=  *=  /=  %=  **=."),
+    "//": ("// comment", "A comment: DeltaScript ignores the rest of the line."),
+    "/*": ("/* comment */", "A comment that can span several lines."),
+    "{}": ("\"text {expr}\"", "Inside double quotes, {...} is replaced by the value of the expression."),
+    "[]": ("[a, b]   xs[i]   m[key]", "Makes a list, or reads an item by position (from 0) or by map key."),
+    ".": ("value.name", "Reads a map field or calls a method."),
+    ";": ("a; b", "Separates two statements on one line."),
+}
+
+EXAMPLES = {
+    # keywords
+    "let": 'let x = 5\nprint(x * 2)',
+    "const": 'const MAX = 3\nprint(MAX + 1)',
+    "fn": 'fn double(n) => n * 2\nprint(double(4))',
+    "return": 'fn half(n) {\n    return n / 2\n}\nprint(half(9))',
+    "if": 'let age = 20\nif age >= 18 { print("adult") } else { print("child") }',
+    "else": 'let age = 9\nif age >= 18 { print("adult") } else { print("child") }',
+    "while": 'let n = 1\nwhile n < 50 { n *= 3 }\nprint(n)',
+    "for": 'for i, name in ["Ada", "Max"] {\n    print(i, name)\n}',
+    "in": '"b" in ["a", "b", "c"]',
+    "break": 'for n in 1..10 {\n    if n > 3 { break }\n    print(n)\n}',
+    "continue": 'for n in 1..6 {\n    if n % 2 == 0 { continue }\n    print(n)\n}',
+    "try": 'try {\n    throw "oops"\n} catch e {\n    print("caught:", e)\n}',
+    "catch": 'try { [1, 2][5] } catch e { print(e) }',
+    "throw": 'try { throw {code: 404} } catch e { print(e.code) }',
+    "and": 'let age = 30\nage > 18 and age < 65',
+    "or": 'let name = nil\nname or "anonymous"',
+    "not": 'not true',
+    "true": '2 > 1',
+    "false": '2 < 1',
+    "nil": 'let m = {a: 1}\nm.b',
+
+    # functions
+    "help": 'help("len")',
+    "print": 'print("Hi", 42, [1, 2])',
+    "input": 'let name = input("Name? ")\nprint("Hi {name}")',
+    "len": 'len("hello")',
+    "type": 'type([1, 2])',
+    "str": 'str(42) + "!"',
+    "repr": 'repr("hi")',
+    "num": 'num("3.5") + 1',
+    "int": 'int(7.9)',
+    "bool": 'bool(0)',
+    "list": 'list("abc")',
+    "range": 'list(range(0, 10, 3))',
+    "abs": 'abs(-7)',
+    "floor": 'floor(2.9)',
+    "ceil": 'ceil(2.1)',
+    "sqrt": 'sqrt(81)',
+    "round": 'round(3.14159, 2)',
+    "min": 'min(4, 2, 8)',
+    "max": 'max([4, 2, 8])',
+    "sum": 'sum([1, 2, 3])',
+    "random": 'random()',
+    "random_int": 'random_int(1, 6)',
+    "choice": 'choice(["rock", "paper", "scissors"])',
+    "chr": 'chr(65)',
+    "ord": 'ord("A")',
+    "time": 'let start = time()\nlet total = sum(0..100000)\nprint("took", round(time() - start, 3), "seconds")',
+    "sleep": 'print("wait...")\nsleep(2)\nprint("done")',
+    "read_file": 'let text = read_file("notes.txt")\nprint(text.lines().len(), "lines")',
+    "write_file": 'write_file("hello.txt", "Hello!")',
+    "assert": 'assert(1 + 1 == 2, "maths is broken")\nprint("all good")',
+    "exit": 'if args.is_empty() {\n    print("usage: greet.ds NAME")\n    exit(1)\n}',
+    "args": '// run with:  py -m deltascript greet.ds Max\nprint("Hi", args[0])',
+    "math": 'math.round(math.pi, 3)',
+
+    # list methods
+    "list.push": 'let xs = [1, 2]\nxs.push(3)\nprint(xs)',
+    "list.pop": 'let xs = [1, 2, 3]\nprint(xs.pop(), xs)',
+    "list.insert": 'let xs = ["a", "c"]\nxs.insert(1, "b")\nprint(xs)',
+    "list.remove_at": 'let xs = ["a", "b", "c"]\nprint(xs.remove_at(0), xs)',
+    "list.remove": 'let xs = [1, 2, 1]\nxs.remove(1)\nprint(xs)',
+    "list.extend": 'let xs = [1]\nxs.extend([2, 3])\nprint(xs)',
+    "list.clear": 'let xs = [1, 2]\nxs.clear()\nprint(xs)',
+    "list.len": '[1, 2, 3].len()',
+    "list.is_empty": '[].is_empty()',
+    "list.contains": '[1, 2, 3].contains(2)',
+    "list.index_of": '["a", "b"].index_of("b")',
+    "list.first": '[5, 6, 7].first()',
+    "list.last": '[5, 6, 7].last()',
+    "list.slice": '[10, 20, 30, 40].slice(1, 3)',
+    "list.copy": 'let a = [1]\nlet b = a.copy()\nb.push(2)\nprint(a, b)',
+    "list.reverse": '[1, 2, 3].reverse()',
+    "list.sort": '["pear", "fig", "apple"].sort()',
+    "list.join": '["a", "b", "c"].join("-")',
+    "list.sum": '[1, 2, 3].sum()',
+    "list.map": '[1, 2, 3].map(fn(x) => x * 10)',
+    "list.filter": '[1, 2, 3, 4].filter(fn(x) => x % 2 == 0)',
+    "list.each": '["a", "b"].each(fn(x) { print(x) })',
+    "list.reduce": '[1, 2, 3, 4].reduce(fn(total, x) => total * x)',
+    "list.find": '[3, 8, 12].find(fn(x) => x > 5)',
+    "list.any": '[1, 5, 9].any(fn(x) => x > 8)',
+    "list.all": '[1, 5, 9].all(fn(x) => x > 0)',
+
+    # string methods
+    "string.len": '"hello".len()',
+    "string.is_empty": '"".is_empty()',
+    "string.upper": '"hi".upper()',
+    "string.lower": '"HI".lower()',
+    "string.trim": '"   hi   ".trim()',
+    "string.split": '"a,b,c".split(",")',
+    "string.lines": '"one\\ntwo".lines()',
+    "string.chars": '"hey".chars()',
+    "string.contains": '"hello".contains("ell")',
+    "string.starts_with": '"hello".starts_with("he")',
+    "string.ends_with": '"hello".ends_with("lo")',
+    "string.index_of": '"hello".index_of("l")',
+    "string.replace": '"hello".replace("l", "L")',
+    "string.slice": '"hello".slice(1, 4)',
+    "string.repeat": '"ab".repeat(3)',
+    "string.reverse": '"hello".reverse()',
+    "string.pad_left": '"7".pad_left(3, "0")',
+    "string.pad_right": '"hi".pad_right(5, ".")',
+
+    # map methods
+    "map.len": 'let m = {a: 1, b: 2}\nm.len()',
+    "map.is_empty": 'let m = {}\nm.is_empty()',
+    "map.keys": 'let m = {a: 1, b: 2}\nm.keys()',
+    "map.values": 'let m = {a: 1, b: 2}\nm.values()',
+    "map.items": 'let m = {a: 1, b: 2}\nm.items()',
+    "map.has": 'let m = {a: 1}\nm.has("a")',
+    "map.get": 'let m = {a: 1}\nm.get("z", 0)',
+    "map.remove": 'let m = {a: 1, b: 2}\nm.remove("a")\nm',
+    "map.copy": 'let a = {x: 1}\nlet b = a.copy()\nb.x = 99\nprint(a, b)',
+    "map.merge": 'let m = {a: 1}\nm.merge({b: 2})',
+    "map.clear": 'let m = {a: 1}\nm.clear()\nm',
+
+    # operators
+    "+": '"ab" + "cd"',
+    "-": '10 - 4',
+    "*": '"ha" * 3',
+    "/": '7 / 2',
+    "%": '10 % 3',
+    "**": '2 ** 10',
+    "==": '[1, 2] == [1, 2]',
+    "!=": '1 != 2',
+    "<": '"apple" < "banana"',
+    ">": '5 > 3',
+    "<=": '3 <= 3',
+    ">=": '2 >= 3',
+    "..": 'list(1..4)',
+    "..=": 'list(1..=4)',
+    "?": 'let age = 20\nage >= 18 ? "adult" : "child"',
+    "=>": 'let square = fn(x) => x * x\nsquare(5)',
+    "=": 'let x = 1\nx = 2\nx',
+    "+=": 'let score = 5\nscore += 3\nscore',
+    "//": '// this line is ignored\nprint("hi")  // so is this part',
+    "/*": '/* ignored\n   too */\nprint("hi")',
+    "{}": 'let name = "Max"\n"Hi {name}, 2 + 2 is {2 + 2}"',
+    "[]": '["a", "b", "c"][1]',
+    ".": 'let p = {name: "Ada"}\np.name',
+    ";": 'let a = 1; let b = 2; a + b',
+}
+
+# Examples that would wait for typing, touch files, pause, or quit: shown but not run.
+NO_RUN = {"input", "sleep", "read_file", "write_file", "exit", "args", "help"}
+
+KIND = {"list": "list method", "string": "string method", "map": "map method"}
+
+
+def run_example(code):
+    """Run example code in a fresh interpreter; return its output lines."""
+    import io
+    from .errors import DeltaError
+    from .interpreter import _NOTHING, Interpreter
+    from .values import repr_value
+
+    out = io.StringIO()
+    try:
+        value = Interpreter(out=out).run_repl(code)
+    except DeltaError as err:
+        return [f"error: {err.message}"]
+    lines = out.getvalue().splitlines()
+    if value is not _NOTHING and (value is not None or not lines):
+        lines.append(repr_value(value))
+    return lines
+
+
+def _example_block(key):
+    code = EXAMPLES.get(key)
+    if code is None:
+        return ""
+    indent = lambda text: "\n".join("    " + line for line in text.splitlines())
+    text = "\n\n  Example:\n" + indent(code)
+    if key not in NO_RUN:
+        text += "\n  Result:\n" + indent("\n".join(run_example(code)))
+    return text
+
+
+def _explain_entry(key, label, usage, text):
+    return f"{label}\n  {usage}\n  {text}{_example_block(key)}"
+
+
+def _describe_value(name, value):
+    if isinstance(value, DSFunction):
+        params = ", ".join(value.params)
+        return (f"{name}  (your function)\n  {name}({params})\n"
+                f"  A function you made. It takes {len(value.params)} input(s).")
+    from .values import repr_value
+    shown = repr_value(value)
+    if len(shown) > 200:
+        shown = shown[:200] + "..."
+    return f"{name}  (your variable)\n  A {type_name(value)}: {shown}"
+
+
+def explain_text(word, interp=None, user_commands=None, prompt_commands=None):
+    """A short explanation of one DeltaScript word, with a worked example."""
+    word = word.strip()
+    if not word:
+        return "usage: explain <word>     e.g.  explain split   explain for   explain +"
+    key = word.lower() if word.isidentifier() else word
+    key = ALIASES.get(key, key)
+    user_commands = user_commands or {}
+    prompt_commands = prompt_commands or {}
+
+    if word in user_commands:
+        code = "\n".join("    " + line for line in user_commands[word].splitlines())
+        return f"{word}  (your command, made with define)\n  Runs this code (the words after it are in 'args'):\n{code}"
+
+    if interp is not None and word.isidentifier():
+        env_vars = interp.globals.vars
+        builtin_names = set(DOCS)
+        if word in env_vars and word not in builtin_names:
+            return _describe_value(word, env_vars[word])
+
+    sections = []
+    if key in OPERATOR_DOCS:
+        usage, text = OPERATOR_DOCS[key]
+        sections.append(_explain_entry(key, f"{key}  (operator)", usage, text))
+    elif key in DOCS and "." not in key:
+        usage, text = DOCS[key]
+        label = "keyword" if key in _KEYWORDS else "built-in function"
+        if key in ("args", "math"):
+            label = "built-in variable"
+        sections.append(_explain_entry(key, f"{key}  ({label})", usage, text))
+    elif key.startswith("math.") and key[5:].isidentifier():
+        usage, text = DOCS["math"]
+        sections.append(_explain_entry("math", "math  (built-in variable)", usage, text))
+
+    for doc_key in DOCS:
+        if "." in doc_key and (doc_key.split(".", 1)[1] == key or doc_key == key):
+            kind = KIND[doc_key.split(".", 1)[0]]
+            usage, text = DOCS[doc_key]
+            sections.append(_explain_entry(doc_key, f"{doc_key.split('.', 1)[1]}  ({kind})", usage, text))
+
+    if key in prompt_commands:
+        usage, text = prompt_commands[key]
+        sections.append(f"{key}  (prompt command, type it at δ>)\n  {usage}\n  {text}")
+
+    if sections:
+        return "\n\n".join(sections)
+
+    if key in ("string", "map"):
+        return f"{key}  (type)\n  Type 'help {key}' to see what you can do with it."
+    if key in ("number", "bool", "range", "function"):
+        return f"{key}  (type)\n  Type 'help basics' to read about types."
+
+    candidates = (list(DOCS) + list(OPERATOR_DOCS) + list(user_commands) + list(prompt_commands)
+                  + [k.split(".", 1)[1] for k in DOCS if "." in k])
+    close = difflib.get_close_matches(key, candidates, n=3, cutoff=0.6)
+    hint = f" Did you mean {', '.join(repr(c) for c in close)}?" if close else ""
+    return f"I don't know '{word}'.{hint}\nType 'help' to see what's available."

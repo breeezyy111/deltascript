@@ -68,9 +68,47 @@ At the `δ>` prompt you can also type these commands, as words with no brackets:
 | `encrypt notes.txt` | Lock a file with a password, creating `notes.txt.dsenc` |
 | `decrypt notes.txt` | Unlock `notes.txt.dsenc` back into `notes.txt` |
 | `-z erase notes.txt` | Empty a file (asks first; can't be undone) |
+| `explain split` | Explain a word or symbol with an example that's run for real |
+| `define hi print("Hi {args[0]}")` | Make your own command, then type `hi Max` |
+| `undefine hi` | Delete a command you made |
 | `exit` | Leave DeltaScript |
 
 Paths with spaces need quotes: `encrypt "my notes.txt"`.
+
+### Making your own commands
+
+`define NAME CODE` saves a command. The words you type after its name are in
+the `args` list, and if the code is an expression its value is printed:
+
+```
+δ> define double num(args[0]) * 2
+δ> double 21
+42
+```
+
+Start the code with `{` to write several lines:
+
+```
+δ> define countdown {
+...   let n = num(args[0])
+...   while n > 0 {
+...     print(n)
+...     n -= 1
+...   }
+...   print("liftoff!")
+... }
+δ> countdown 3
+```
+
+Type `define` alone to list your commands, `define NAME` to see one, and
+`undefine NAME` to delete it. They're saved in `.deltascript/commands.json`
+in your user folder (set `DELTASCRIPT_HOME` to use another folder).
+
+### Explain
+
+`explain` works on keywords (`explain for`), functions (`explain round`),
+methods (`explain split`), symbols (`explain ..`, `explain ?`, `explain {}`),
+prompt commands, and your own commands and variables.
 
 These are prompt-only. In code, `sleep(2)` still pauses for 2 seconds, and
 if you make a variable named `add` or `color`, writing `add = 5` or

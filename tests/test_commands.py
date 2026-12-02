@@ -255,5 +255,108 @@ class TestEncryption(FileTestCase):
         self.assertIn("Cancelled", out.getvalue())
 
 
+class TestDefine(FileTestCase):
+    def shell(self, store=True):
+        out = io.StringIO()
+        return Shell(out=out, system=FakeSystem(),
+                     store_path=os.path.join(self.tmp.name, "home", "commands.json") if store else None), out
+
+    def test_define_and_run(self):
+        shell, out = self.shell()
+        shell.run('define hi print("Hi {args.join(" ")}!")')
+        self.assertTrue(shell.is_command("hi Max"))
+        shell.run("hi Max and Sam")
+        self.assertIn("Hi Max and Sam!", out.getvalue())
+
+    def test_expression_result_is_shown(self):
+        shell, out = self.shell()
+        shell.run("define double num(args[0]) * 2")
+        shell.run("double 21")
+        self.assertTrue(out.getvalue().endswith("42\n"))
+
+    def test_multiline_and_no_leaking_variables(self):
+        shell, out = self.shell()
+        shell.run("define countdown {\n  let n = num(args[0])\n  while n > 0 {\n    print(n)\n    n -= 1\n  }\n}")
+        shell.run("countdown 2")
+        self.assertIn("2\n1\n", out.getvalue())
+        self.assertNotIn("n", shell.interp.globals.vars)
+        self.assertEqual(shell.interp.globals.vars["args"], [])
+
+    def test_saved_between_sessions(self):
+        shell, _ = self.shell()
+        shell.run("define shout args.join(\" \").upper()")
+        again, out = self.shell()
+        again.run("shout hey you")
+        self.assertIn('"HEY YOU"', out.getvalue())
+        again.run("undefine shout")
+        third, _ = self.shell()
+        self.assertFalse(third.is_command("shout"))
+
+    def test_list_show_and_replace(self):
+        shell, out = self.shell()
+        shell.run("define")
+        self.assertIn("haven't made any", out.getvalue())
+        shell.run("define a 1")
+        shell.run("define a 2")
+        self.assertIn("Updated", out.getvalue())
+        shell.run("define")
+        self.assertIn("a            2", out.getvalue())
+        shell.run("define a")
+        self.assertIn("a runs:", out.getvalue())
+
+    def test_define_errors(self):
+        shell, _ = self.shell()
+        cases = [
+            ("define add 1", "built-in command"),
+            ("define exit 1", "built-in command"),
+            ("define for 1", "keyword"),
+            ("define 9lives 1", "letters, numbers and _"),
+            ("define my-cmd 1", "letters, numbers and _"),
+            ("define nope", "usage"),
+            ("define broken let = 1", "has a mistake"),
+            ("undefine ghost", "haven't made a command"),
+            ("undefine", "usage"),
+        ]
+        for line, message in cases:
+            with self.subTest(line=line):
+                with self.assertRaisesRegex(CommandError, message):
+                    shell.run(line)
+        self.assertEqual(shell.user_commands, {})
+
+    def test_runtime_error_in_command(self):
+        shell, out = self.shell()
+        shell.run("define boom 1 + nil")
+        shell.run("boom")
+        self.assertIn("runtime error", out.getvalue())
+        self.assertIn("<command boom>", out.getvalue())
+
+    def test_code_using_the_name_is_still_code(self):
+        shell, _ = self.shell()
+        shell.run("define hi 1")
+        self.assertFalse(shell.is_command("hi = 5"))
+        self.assertFalse(shell.is_command("hi(1)"))
+
+    def test_corrupt_store(self):
+        path = os.path.join(self.tmp.name, "home", "commands.json")
+        os.makedirs(os.path.dirname(path))
+        self.write(path, b"not json")
+        out = io.StringIO()
+        shell = Shell(out=out, store_path=path)
+        self.assertEqual(shell.user_commands, {})
+        self.assertIn("warning", out.getvalue())
+
+    def test_explain(self):
+        shell, out = self.shell()
+        shell.run("explain +")
+        shell.run("explain split")
+        shell.run("explain define")
+        text = out.getvalue()
+        self.assertIn("operator", text)
+        self.assertIn("string method", text)
+        self.assertIn("prompt command", text)
+        self.assertTrue(shell.is_command("explain {}"))
+        self.assertTrue(shell.is_command("explain ="))
+
+
 if __name__ == "__main__":
     unittest.main()

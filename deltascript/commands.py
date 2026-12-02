@@ -5,14 +5,19 @@ interactive prompt, written as words separated by spaces (no brackets).
 """
 
 import getpass
+import json
 import os
+import re
 import shlex
 import sys
 
 from . import crypto
-from .help import advanced_help, help_text, topic_help
+from .errors import DeltaError, DeltaSyntaxError, format_error
+from .help import PROMPT_COMMAND_DOCS, advanced_help, explain_text, help_text, topic_help
+from .lexer import KEYWORDS
+from .parser import parse
 from .system import SystemActionError, SystemActions
-from .values import format_number
+from .values import format_number, repr_value
 
 RESET = "\033[0m"
 COLORS = {
@@ -30,13 +35,26 @@ class CommandError(Exception):
     pass
 
 
+# Commands that take the rest of the line as-is (code or symbols), not as words.
+RAW_COMMANDS = {"define", "undefine", "explain"}
+
+
+def default_store_path():
+    base = os.environ.get("DELTASCRIPT_HOME") or os.path.join(os.path.expanduser("~"), ".deltascript")
+    return os.path.join(base, "commands.json")
+
+
 class Shell:
-    def __init__(self, out=None, ask=None, ask_password=None, system=None):
+    def __init__(self, out=None, ask=None, ask_password=None, system=None, interp=None, store_path=None):
+        """store_path: where `define`d commands are saved (None keeps them in memory only)."""
         self.out = out or sys.stdout
         self.ask = ask or input
         self.ask_password = ask_password or getpass.getpass
         self.system = system or SystemActions()
+        self.interp = interp
+        self.store_path = store_path
         self.color = None
+        self.user_commands = self.load_user_commands()
         self.commands = {
             "help": self.cmd_help,
             "advhelp": self.cmd_advhelp,
@@ -49,14 +67,19 @@ class Shell:
             "clear": self.cmd_clear,
             "-z": self.cmd_z,
             "?": self.cmd_help,
+            "define": self.cmd_define,
+            "undefine": self.cmd_undefine,
+            "explain": self.cmd_explain,
         }
 
     # -- recognising commands --------------------------------------------
 
     def is_command(self, line):
         words = line.split(maxsplit=1)
-        if not words or words[0] not in self.commands:
+        if not words or (words[0] not in self.commands and words[0] not in self.user_commands):
             return False
+        if words[0] in RAW_COMMANDS:
+            return len(words) == 1 or not words[1].startswith("(")
         if words[0] == "-z":
             return len(words) == 2 and words[1].split()[0] == "erase"
         if len(words) == 1:
@@ -68,12 +91,17 @@ class Shell:
         return True
 
     def run(self, line):
-        name, _, rest = line.strip().partition(" ")
+        parts = line.strip().split(maxsplit=1)
+        name, rest = parts[0], (parts[1] if len(parts) > 1 else "")
+        if name in RAW_COMMANDS:
+            return self.commands[name](rest)
         try:
             args = [a.strip("\"'") for a in shlex.split(rest, posix=False)]
         except ValueError:
             raise CommandError("unmatched quote")
-        return self.commands[name](args)
+        if name in self.commands:
+            return self.commands[name](args)
+        return self.run_user_command(name, args)
 
     def say(self, text):
         self.out.write(text + "\n")
@@ -94,6 +122,102 @@ class Shell:
         return RESET + text + self.color_code()
 
     # -- commands --------------------------------------------------------
+
+    # -- commands you make with `define` --------------------------------
+
+    def load_user_commands(self):
+        if not self.store_path or not os.path.exists(self.store_path):
+            return {}
+        try:
+            with open(self.store_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as err:
+            self.say(f"warning: couldn't read your saved commands from {self.store_path}: {err}")
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+
+    def save_user_commands(self):
+        if not self.store_path:
+            return
+        os.makedirs(os.path.dirname(self.store_path), exist_ok=True)
+        tmp = self.store_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.user_commands, f, indent=2, sort_keys=True)
+        os.replace(tmp, self.store_path)
+
+    def run_user_command(self, name, args):
+        from .interpreter import _NOTHING, Environment, Interpreter
+        if self.interp is None:
+            self.interp = Interpreter(out=self.out)
+        code = self.user_commands[name]
+        env = Environment(self.interp.globals)
+        env.vars["args"] = args
+        try:
+            result = self.interp.run_repl(code, env)
+        except DeltaError as err:
+            self.say(format_error(err, code, f"<command {name}>"))
+            return
+        if result is not _NOTHING and result is not None:
+            self.say(repr_value(result))
+
+    def cmd_define(self, rest):
+        rest = rest.strip()
+        if not rest:
+            if not self.user_commands:
+                self.say("You haven't made any commands yet. Try:\n"
+                         '  define hi print("Hi {args.join(" ")}!")\n'
+                         "  hi Max")
+                return
+            self.say("Your commands:")
+            for name in sorted(self.user_commands):
+                lines = [ln.strip() for ln in self.user_commands[name].splitlines()]
+                lines = [ln for ln in lines if ln not in ("{", "}", "")]
+                summary = lines[0] if lines else ""
+                if len(lines) > 1:
+                    summary += f"   ...({len(lines)} lines)"
+                self.say(f"  {name.ljust(12)} {summary}")
+            return
+        parts = rest.split(maxsplit=1)
+        name, code = parts[0], (parts[1].strip() if len(parts) > 1 else "")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise CommandError("command names can only use letters, numbers and _, and can't start with a number")
+        if name in self.commands or name in ("exit", "quit"):
+            raise CommandError(f"'{name}' is a built-in command and can't be replaced")
+        if name in KEYWORDS:
+            raise CommandError(f"'{name}' is a DeltaScript keyword and can't be a command name")
+        if not code:
+            if name in self.user_commands:
+                self.say(f"{name} runs:")
+                self.say("\n".join("  " + line for line in self.user_commands[name].splitlines()))
+                return
+            raise CommandError("usage: define <name> <code>   e.g.  define hi print(\"Hi {args[0]}\")")
+        try:
+            parse(code)
+        except DeltaSyntaxError as err:
+            raise CommandError("that code has a mistake, so nothing was saved:\n"
+                               + format_error(err, code, f"<command {name}>"))
+        replaced = name in self.user_commands
+        self.user_commands[name] = code
+        self.save_user_commands()
+        self.say(f"{'Updated' if replaced else 'Made'} the command '{name}'. "
+                 f"Type '{name}' to run it; words after it go into 'args'.")
+
+    def cmd_undefine(self, rest):
+        name = rest.strip()
+        if not name:
+            raise CommandError("usage: undefine <name>")
+        if name not in self.user_commands:
+            raise CommandError(f"you haven't made a command called '{name}'. Type 'define' to list yours.")
+        del self.user_commands[name]
+        self.save_user_commands()
+        self.say(f"Deleted the command '{name}'.")
+
+    def cmd_explain(self, rest):
+        self.say(explain_text(rest, self.interp, self.user_commands, PROMPT_COMMAND_DOCS))
+
+    # -- built-in commands -----------------------------------------------
 
     def cmd_help(self, args):
         self.say(topic_help(" ".join(args)) if args else help_text())

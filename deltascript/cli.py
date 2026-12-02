@@ -4,7 +4,7 @@ import os
 import sys
 
 from . import __version__
-from .commands import EXIT, RESET, CommandError, Shell
+from .commands import EXIT, RESET, CommandError, Shell, default_store_path
 from .errors import DeltaError, DeltaSyntaxError, format_error
 from .interpreter import _NOTHING, ExitSignal, Interpreter
 from .lexer import Lexer
@@ -65,21 +65,34 @@ def looks_like_shell_command(line):
 def repl(shell=None):
     if sys.platform == "win32":
         os.system("")  # turns on color support in older Windows consoles
-    shell = shell or Shell()
     quit_key = "Ctrl-Z then Enter" if sys.platform == "win32" else "Ctrl-D"
     print(f"DeltaScript {__version__}. Type 'help' for help, 'exit' or {quit_key} to quit.")
     interp = Interpreter()
+    shell = shell or Shell(store_path=default_store_path())
+    shell.interp = interp
     buffer = []
+    command_buffer = []
     try:
         while True:
             try:
-                line = input(shell.prompt("... " if buffer else "δ> "))
+                line = input(shell.prompt("... " if buffer or command_buffer else "δ> "))
             except EOFError:
                 print()
                 return 0
             except KeyboardInterrupt:
                 print()
                 buffer = []
+                continue
+            if command_buffer:
+                # A multi-line command, e.g. `define name {` ... `}`
+                command_buffer.append(line)
+                joined = "\n".join(command_buffer)
+                if needs_more_input(joined):
+                    continue
+                command_buffer = []
+                line = joined
+            elif not buffer and shell.is_command(line.strip()) and needs_more_input(line):
+                command_buffer = [line]
                 continue
             stripped = line.strip()
             if not buffer:
@@ -91,6 +104,8 @@ def repl(shell=None):
                     try:
                         if shell.run(stripped) is EXIT:
                             return 0
+                    except ExitSignal as sig:
+                        return sig.code
                     except CommandError as err:
                         print(f"error: {err}")
                     except OSError as err:

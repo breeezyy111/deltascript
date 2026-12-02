@@ -7,10 +7,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(ROOT, "examples")
 
 
-def delta(*args, stdin=None):
+def delta(*args, stdin=None, home=None):
+    env = dict(os.environ)
+    env["DELTASCRIPT_HOME"] = home or os.path.join(ROOT, "build", "test-home")
     return subprocess.run(
         [sys.executable, "-m", "deltascript", *args],
-        cwd=ROOT, capture_output=True, text=True, input=stdin, timeout=60,
+        cwd=ROOT, capture_output=True, text=True, input=stdin, timeout=60, env=env,
     )
 
 
@@ -58,6 +60,15 @@ class TestShellCommandHint(unittest.TestCase):
         self.assertIn("looks like a terminal command", result.stdout)
         self.assertIn("6", result.stdout)
         self.assertNotIn("syntax error", result.stdout)
+
+    def test_multiline_define_in_repl(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            session = "define twice {\n  print(args[0])\n  print(args[0])\n}\ntwice yo\n"
+            result = delta(stdin=session, home=home)
+            self.assertIn("yo\nyo", result.stdout)
+            result = delta(stdin="define\n", home=home)
+            self.assertIn("twice", result.stdout)
 
     def test_bare_help_in_repl(self):
         result = delta(stdin="help\n")
