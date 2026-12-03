@@ -75,6 +75,9 @@ class Shell:
             "hdisplay": self.cmd_hdisplay,
             "hckdisplay": self.cmd_hckdisplay,
         }
+        from .diagnostics import DIAGNOSTICS
+        for name in DIAGNOSTICS:
+            self.commands[name] = lambda args, name=name: self.cmd_diagnostic(name, args)
 
     # -- recognising commands --------------------------------------------
 
@@ -87,8 +90,18 @@ class Shell:
         if words[0] == "-z":
             return len(words) == 2 and words[1].split()[0] == "erase"
         if len(words) == 1:
-            return True
-        rest = words[1]
+            # If you made a variable with this name, typing it alone shows the variable.
+            return not self._is_user_variable(words[0])
+        return self._looks_like_command_args(words[1])
+
+    def _is_user_variable(self, name):
+        if self.interp is None:
+            return False
+        from .values import Builtin
+        value = self.interp.globals.vars.get(name, Builtin)
+        return value is not Builtin and not isinstance(value, Builtin) and name not in ("args", "math")
+
+    def _looks_like_command_args(self, rest):
         # `add = 5`, `help("x")`, `add.len`... are DeltaScript code, not commands.
         if rest[0] in "=(.[,:?*/%<>!+)" or rest.startswith(("-=", "- ")):
             return False
@@ -272,6 +285,13 @@ class Shell:
         hacker.run_forever(self.out, sleep=self.sleep_func,
                            clear=lambda: self.system.clear_screen(self.out))
         self.out.write(self.color_code())
+
+    def cmd_diagnostic(self, name, args):
+        from .diagnostics import DiagError, run_diagnostic
+        try:
+            self.say(run_diagnostic(name, args, self))
+        except DiagError as err:
+            raise CommandError(str(err))
 
     def cmd_add(self, args):
         if not args:

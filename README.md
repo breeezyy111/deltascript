@@ -77,6 +77,28 @@ At the `δ>` prompt you can also type these commands, as words with no brackets:
 
 Paths with spaces need quotes: `encrypt "my notes.txt"`.
 
+### Diagnostic commands
+
+35 commands for checking the computer and DeltaScript. Type `diag` to list
+them or `diag all` for a full report. They work on Windows, macOS and Linux
+using only Python's standard library; anything a computer can't report
+shows as "not available".
+
+| Area | Commands |
+|---|---|
+| System | `sysinfo`, `os`, `cpu`, `cpuload`, `mem`, `uptime`, `battery`, `screen`, `bench` |
+| Storage | `disk [path]`, `drives`, `dirsize [folder]`, `fileinfo <file>`, `cwd` |
+| Network | `hostname`, `ip`, `net`, `ping <host>`, `dns <name>`, `ports` |
+| Processes & user | `procs`, `selfmem`, `whoami`, `env [name]`, `path`, `tools`, `locale`, `clock` |
+| Terminal | `encoding`, `termsize`, `colortest` |
+| DeltaScript | `pyinfo`, `dsinfo`, `selftest`, `diag` |
+
+`ping` measures how long a TCP connection takes (port 443 by default),
+because a normal ping needs administrator rights. `env` hides variables whose
+names look secret (KEY, TOKEN, PASSWORD...) unless you ask for one by name.
+If you make a variable with the same name as a command (like `let path = ...`),
+typing that name alone shows your variable.
+
 ### Making your own commands
 
 `define NAME CODE` saves a command. The words you type after its name are in
@@ -337,7 +359,8 @@ deltascript/
   commands.py     prompt commands (add, color, encrypt, ...)
   help.py         help() and advhelp text
   crypto.py       file encryption
-  hacker.py       the hdisplay effect
+  hacker.py       the hdisplay / hckdisplay effects
+  diagnostics.py  the 35 diagnostic commands
   system.py       sleep / close terminal / clear screen
 examples/         sample programs
 tests/            unit tests

@@ -26,7 +26,8 @@ Prompt commands (type these at δ>, no brackets needed):
   -z erase FILE       empty a file         sleep             put the computer to sleep
   explain WORD        explain + example    define NAME CODE  make your own command
   undefine NAME       delete your command  hdisplay          look like a movie hacker
-  hckdisplay          ...forever, crazier  exit              leave DeltaScript
+  hckdisplay          ...forever, crazier  diag              35 diagnostic commands
+  exit                leave DeltaScript
 
 Run a file from your terminal (not this prompt):  py -m deltascript file.ds"""
 
@@ -50,6 +51,15 @@ PROMPT_COMMANDS = [
 ]
 
 PROMPT_COMMAND_DOCS = {usage.split()[0]: (usage, text) for usage, text in PROMPT_COMMANDS}
+
+
+def _diagnostic_docs():
+    from .diagnostics import DIAGNOSTICS
+    return [(usage, text) for _, usage, text, _ in DIAGNOSTICS.values()]
+
+
+for _usage, _text in _diagnostic_docs():
+    PROMPT_COMMAND_DOCS.setdefault(_usage.split()[0], (_usage, _text))
 
 COMMAND_LINE = [
     ("py -m deltascript", "Start the δ> prompt."),
@@ -346,6 +356,7 @@ def advanced_help():
     parts = [
         "DeltaScript advanced help",
         section("Prompt commands (at δ>)", PROMPT_COMMANDS),
+        section("Diagnostic commands (at δ>)", _diagnostic_docs()),
         section("Terminal commands (PowerShell / cmd)", COMMAND_LINE),
         GUIDES["basics"],
         GUIDES["operators"],
@@ -601,7 +612,7 @@ def explain_text(word, interp=None, user_commands=None, prompt_commands=None):
     key = word.lower() if word.isidentifier() else word
     key = ALIASES.get(key, key)
     user_commands = user_commands or {}
-    prompt_commands = prompt_commands or {}
+    prompt_commands = PROMPT_COMMAND_DOCS if prompt_commands is None else prompt_commands
 
     if word in user_commands:
         code = "\n".join("    " + line for line in user_commands[word].splitlines())
