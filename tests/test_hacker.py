@@ -91,5 +91,66 @@ class TestHdisplayCommand(unittest.TestCase):
                     shell.run(line)
 
 
+class StopAfter:
+    """A fake sleep that presses Ctrl-C after `limit` pauses, recording each pause."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.pauses = []
+
+    def __call__(self, seconds):
+        self.pauses.append(seconds)
+        if len(self.pauses) >= self.limit:
+            raise KeyboardInterrupt
+
+
+class TestHckDisplay(unittest.TestCase):
+    def play(self, limit=3000, seed=7, width=80):
+        out = io.StringIO()
+        sleep = StopAfter(limit)
+        hacker.run_forever(out, sleep=sleep, rng=random.Random(seed), width=width)
+        return out.getvalue(), sleep
+
+    def test_runs_until_ctrl_c(self):
+        text, sleep = self.play(limit=5000)
+        self.assertEqual(len(sleep.pauses), 5000)       # never stopped on its own
+        self.assertIn("[connection terminated]", text)
+        self.assertNotIn("/_/   \\_\\", text)            # no ending banner: it's endless
+        self.assertTrue(text.endswith(hacker.RESET + hacker.SHOW_CURSOR))
+
+    def test_mostly_green_with_red_alerts(self):
+        text, _ = self.play()
+        self.assertGreater(text.count(hacker.GREEN), text.count(hacker.RED) * 5)
+        self.assertIn(hacker.RED_FLASH, text)
+        self.assertTrue(any(alert in text for alert in hacker.ALERTS))
+        self.assertIn("Trace lost", text)
+        self.assertIn("NO LIMITS", text)
+
+    def test_alert_flashes_in_place(self):
+        out = io.StringIO()
+        screen = hacker.Screen(out, float("inf"), lambda s: None, random.Random(1), 80, speed=0.5)
+        screen.red_alert()
+        text = out.getvalue()
+        self.assertEqual(text.count(hacker.UP.format(3)), 7)   # redrawn over itself 7 times
+
+    def test_flash_rate_is_photosensitivity_safe(self):
+        out = io.StringIO()
+        sleep = StopAfter(10**9)
+        screen = hacker.Screen(out, float("inf"), sleep, random.Random(1), 80, speed=0.5)
+        screen.red_alert()
+        # The first 8 pauses are the flash toggles: never faster than 4 changes a second.
+        self.assertTrue(all(p >= 0.25 for p in sleep.pauses[:8]))
+
+    def test_command(self):
+        out = io.StringIO()
+        shell = Shell(out=out, system=FakeSystem())
+        shell.sleep_func = StopAfter(200)
+        self.assertTrue(shell.is_command("hckdisplay"))
+        shell.run("hckdisplay")
+        self.assertIn("[connection terminated]", out.getvalue())
+        with self.assertRaisesRegex(CommandError, "no arguments"):
+            shell.run("hckdisplay 5")
+
+
 if __name__ == "__main__":
     unittest.main()

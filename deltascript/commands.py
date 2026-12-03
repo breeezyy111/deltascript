@@ -73,6 +73,7 @@ class Shell:
             "undefine": self.cmd_undefine,
             "explain": self.cmd_explain,
             "hdisplay": self.cmd_hdisplay,
+            "hckdisplay": self.cmd_hckdisplay,
         }
 
     # -- recognising commands --------------------------------------------
@@ -262,6 +263,14 @@ class Shell:
                 raise CommandError("usage: hdisplay [seconds]   e.g. hdisplay 30")
         hacker.run(self.out, seconds, sleep=self.sleep_func,
                    clear=lambda: self.system.clear_screen(self.out))
+        self.out.write(self.color_code())
+
+    def cmd_hckdisplay(self, args):
+        from . import hacker
+        if args:
+            raise CommandError("'hckdisplay' takes no arguments. It runs until you press Ctrl-C.")
+        hacker.run_forever(self.out, sleep=self.sleep_func,
+                           clear=lambda: self.system.clear_screen(self.out))
         self.out.write(self.color_code())
 
     def cmd_add(self, args):
