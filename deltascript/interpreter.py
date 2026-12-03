@@ -84,10 +84,16 @@ _NOTHING = object()
 
 
 class Interpreter:
+    # Called every so often from loops and function calls when set (the browser
+    # version uses it to notice Ctrl-C). A staticmethod taking no arguments.
+    tick_hook = None
+    TICK_EVERY = 500
+
     def __init__(self, out=None, argv=None, input_func=None):
         self.out = out if out is not None else sys.stdout
         self.input_func = input_func or input
         self.globals = Environment()
+        self._ticks = 0
         self._exec = {}
         self._eval = {}
         for name in dir(self):
@@ -146,6 +152,13 @@ class Interpreter:
         for stmt in stmts:
             self.exec(stmt, env)
 
+    def tick(self):
+        if self.tick_hook is not None:
+            self._ticks += 1
+            if self._ticks >= self.TICK_EVERY:
+                self._ticks = 0
+                self.tick_hook()
+
     # -- statements ------------------------------------------------------
 
     def exec_Let(self, s, env):
@@ -167,6 +180,7 @@ class Interpreter:
     def exec_While(self, s, env):
         body = s.body.stmts
         while truthy(self.eval(s.cond, env)):
+            self.tick()
             try:
                 self.exec_block(body, Environment(env))
             except BreakSignal:
@@ -179,6 +193,7 @@ class Interpreter:
         items = self.iterate(iterable, s.second is not None)
         body = s.body.stmts
         for item in items:
+            self.tick()
             loop_env = Environment(env)
             if s.second is None:
                 loop_env.vars[s.first] = item
@@ -316,6 +331,7 @@ class Interpreter:
                 raise DeltaRuntimeError(
                     f"{fn.display()} expects {_count(len(fn.params), 'argument')} "
                     f"but got {len(args)}")
+            self.tick()
             env = Environment(fn.closure)
             env.vars.update(zip(fn.params, args))
             try:

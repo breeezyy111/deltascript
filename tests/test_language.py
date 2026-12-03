@@ -279,5 +279,25 @@ class TestComments(DeltaTestCase):
         self.assertPrints("#!/usr/bin/env delta\n// hi\n/* a */ print(1)", "1\n")
 
 
+class TestTickHook(unittest.TestCase):
+    def test_hook_runs_and_can_interrupt(self):
+        import io
+        from deltascript import Interpreter
+        calls = []
+
+        def hook():
+            calls.append(1)
+            if len(calls) == 3:
+                raise KeyboardInterrupt
+
+        try:
+            Interpreter.tick_hook = staticmethod(hook)
+            with self.assertRaises(KeyboardInterrupt):
+                Interpreter(out=io.StringIO()).run("while true { }")
+            self.assertEqual(len(calls), 3)
+        finally:
+            Interpreter.tick_hook = None
+
+
 if __name__ == "__main__":
     unittest.main()

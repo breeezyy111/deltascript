@@ -52,6 +52,36 @@ delta script.ds arg1 arg2
 
 Script arguments are available in the global `args` list.
 
+## Browser version
+
+`web/deltascript.html` is DeltaScript in a single web page. Double-click it
+(or put it on any web host, such as GitHub Pages) and you get the same `δ>`
+prompt in a browser tab. It runs the real interpreter using
+[Pyodide](https://pyodide.org) (Python compiled for the browser), so the
+language and commands behave exactly like the desktop version.
+
+- **Files live in the page's storage** and are still there next time you
+  open it. Press **Ctrl+O** (or the *Files* button, or type `files`) for the
+  built-in file manager: upload (or drag files onto the page), download,
+  create, edit (Ctrl+S saves), rename and delete.
+- `encrypt`, `decrypt`, `-z erase`, `fileinfo`, `dirsize`, `run`,
+  `read_file`/`write_file` and `define` all work on those files. Passwords show
+  as `*`.
+- **Ctrl+C** stops a running program (even `while true { }`) and keeps your
+  variables. Ctrl+D ends the session; Up/Down recall earlier lines.
+- Needs internet the first time (Python is about 10 MB, then cached) and a
+  current browser: Chrome or Edge 137+, or a recent Firefox.
+- Not available in a browser, because web pages aren't allowed to: `sleep`,
+  `term`, and diagnostics about your computer (`mem`, `cpu`, `drives`, `net`,
+  `procs`...). `diag` marks which ones. Functions can recurse about 400 deep
+  (the desktop allows far more).
+
+After changing anything in `deltascript/`, rebuild the page:
+
+```bash
+python web/build.py
+```
+
 ## Prompt commands
 
 At the `δ>` prompt you can also type these commands, as words with no brackets:
@@ -362,6 +392,8 @@ deltascript/
   hacker.py       the hdisplay / hckdisplay effects
   diagnostics.py  the 35 diagnostic commands
   system.py       sleep / close terminal / clear screen
+  browser.py      glue for the browser version
+web/              browser version: template.html + build.py -> deltascript.html
 examples/         sample programs
 tests/            unit tests
 ```

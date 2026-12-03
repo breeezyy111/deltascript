@@ -27,6 +27,7 @@ Prompt commands (type these at δ>, no brackets needed):
   explain WORD        explain + example    define NAME CODE  make your own command
   undefine NAME       delete your command  hdisplay          look like a movie hacker
   hckdisplay          ...forever, crazier  diag              35 diagnostic commands
+  run FILE.ds         run a script         files             list (or manage) files
   exit                leave DeltaScript
 
 Run a file from your terminal (not this prompt):  py -m deltascript file.ds"""
@@ -45,6 +46,8 @@ PROMPT_COMMANDS = [
     ("explain <word>", "Explain a keyword, function, method, symbol, or your own command or variable, with a worked example."),
     ("define <name> <code>", "Make your own command. Typing '<name> a b' runs the code with args = [\"a\", \"b\"]. Saved for next time. 'define' alone lists yours."),
     ("undefine <name>", "Delete a command you made with define."),
+    ("run <file.ds> [args]", "Run a DeltaScript file. Words after the file name go into its 'args' list."),
+    ("files [folder]", "List the files here. In the browser version it opens the file manager (also Ctrl+O)."),
     ("hckdisplay", "The extreme version of hdisplay: faster, glitchier, with flashing red alerts. Runs forever until you press Ctrl-C."),
     ("hdisplay [seconds]", "Make the screen look like a movie hacker is at work (just for show; nothing real happens). Default 15 seconds; Ctrl-C stops it."),
     ("exit", "Leave DeltaScript. Ctrl-D (Mac/Linux) or Ctrl-Z then Enter (Windows) also works."),

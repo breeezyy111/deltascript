@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DeltaScript</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+<style>
+/* A terminal app: the black screen is the whole page, with a slim bar on top and a file manager that slides over it. */
+:root{color-scheme:dark;--bg:#07100a;--panel:#0d1a11;--panel2:#132619;--line:#21402a;--ink:#d8f5df;--muted:#8fb79a;--green:#3ddc6f;--red:#ff5a4e;--focus:#7dffa6}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px max(2vw,12px);border-bottom:1px solid var(--line);background:var(--panel)}
+.logo{font:700 18px/1 ui-monospace,Consolas,monospace;color:var(--green);letter-spacing:-.02em}
+#status{color:var(--muted);font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status.err{color:var(--red)}
+button{font:inherit;font-size:14px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;min-height:34px}
+button:hover{border-color:var(--green)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+button.primary{background:var(--green);color:#02140a;border-color:var(--green);font-weight:600}
+button.danger{color:var(--red)}
+kbd{font:12px ui-monospace,Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--muted)}
+#term{flex:1;padding:6px 0 0 max(1vw,8px);overflow:hidden}
+#loading{position:absolute;inset:60px 0 0;display:grid;place-content:center;gap:10px;text-align:center;color:var(--muted);pointer-events:none}
+#loading .big{font:700 40px/1 ui-monospace,Consolas,monospace;color:var(--green)}
+#progress{width:min(320px,70vw);height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin:auto}
+#progress i{display:block;height:100%;width:5%;background:var(--green);transition:width .3s}
+#fm{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;justify-content:center;align-items:flex-start;padding:max(4vh,12px) 12px;z-index:10}
+.fm-box{width:min(820px,100%);max-height:100%;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 40px #000a}
+.fm-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--line)}
+.fm-head h2{margin:0;font-size:18px;flex:1}
+.crumbs{padding:8px 14px;color:var(--muted);font:13px ui-monospace,Consolas,monospace;display:flex;gap:4px;flex-wrap:wrap}
+.crumbs a{color:var(--green);cursor:pointer;text-decoration:underline}
+.fm-list{overflow:auto;flex:1;min-height:120px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:8px 14px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+th{color:var(--muted);font-weight:500;font-size:13px}
+td.name{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+td.name a{color:var(--ink);cursor:pointer}
+td.name a:hover{color:var(--green)}
+td.num{white-space:nowrap;color:var(--muted)}
+td.act{white-space:nowrap;text-align:right}
+td.act button{padding:3px 8px;min-height:28px;font-size:13px}
+.empty{padding:28px 14px;color:var(--muted);text-align:center}
+.drop{margin:10px 14px 14px;border:2px dashed var(--line);border-radius:8px;padding:14px;text-align:center;color:var(--muted);font-size:14px}
+body.dragging .drop,.drop.over{border-color:var(--green);color:var(--green)}
+.editor{display:flex;flex-direction:column;gap:8px;padding:12px 14px;flex:1;min-height:0}
+.editor textarea{flex:1;min-height:45vh;width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:10px;font:14px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+.editor .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.editor input{flex:1;font:14px ui-monospace,Consolas,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+#confirm{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--panel2)}
+#confirm span{flex:1}
+.note{padding:0 14px 12px;color:var(--muted);font-size:13px}
+@media(max-width:600px){td,th{padding:7px 8px}.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">δ DeltaScript</span>
+  <span id="status">Starting…</span>
+  <button id="filesBtn" title="Open the file manager">Files <kbd>Ctrl+O</kbd></button>
+</header>
+<div id="term"></div>
+<div id="loading"><div class="big">δ</div><div id="loadText">Downloading Python (about 10 MB, only the first time)…</div><div id="progress"><i></i></div></div>
+
+<div id="fm" hidden>
+  <div class="fm-box" role="dialog" aria-modal="true" aria-labelledby="fmTitle">
+    <div class="fm-head">
+      <h2 id="fmTitle">Files</h2>
+      <button class="primary" id="uploadBtn">Upload</button>
+      <button id="newFileBtn">New file</button>
+      <button id="newFolderBtn">New folder</button>
+      <button id="closeFm" aria-label="Close">Close <kbd>Esc</kbd></button>
+      <input type="file" id="uploadInput" multiple hidden>
+    </div>
+    <div id="fmBrowse">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="fm-list"><table><thead><tr><th>Name</th><th class="hide-sm">Size</th><th class="hide-sm">Changed</th><th></th></tr></thead><tbody id="fileRows"></tbody></table><div class="empty" id="emptyMsg" hidden>No files here yet. Upload some, or drop them on this window.</div></div>
+      <div class="drop" id="dropZone">Drop files anywhere on this page to upload them here</div>
+      <p class="note" id="storageNote"></p>
+    </div>
+    <div class="editor" id="fmEdit" hidden>
+      <div class="row"><input id="editName" aria-label="File name" spellcheck="false"><button class="primary" id="saveEdit">Save</button><button id="cancelEdit">Cancel</button></div>
+      <textarea id="editText" spellcheck="false" aria-label="File contents"></textarea>
+    </div>
+    <div id="confirm" hidden><span id="confirmText"></span><button class="danger" id="confirmYes">Delete</button><button id="confirmNo">Cancel</button></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+
+<script id="workerSource" type="text/plain">
+// ---- Web Worker: runs Python (Pyodide) and DeltaScript, so the page never freezes ----
+const FILES = "/home/pyodide/files";
+const LIB = "/home/pyodide/lib/deltascript";
+let pyodide = null, pendingLine = null, pendingSleep = null, interrupted = false;
+let persistent = false, syncChain = Promise.resolve();
+
+self.dsWrite = (text) => postMessage({type: "out", text});
+self.dsHasWebCrypto = !!(self.crypto && crypto.subtle);
+self.dsPbkdf2 = async (password, salt, iterations, dklen) => {
+  const key = await crypto.subtle.importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({name: "PBKDF2", hash: "SHA-256", salt, iterations}, key, dklen * 8);
+  return new Uint8Array(bits);
+};
+self.dsOpenFiles = () => postMessage({type: "openFiles"});
+self.dsTermCols = 80; self.dsTermRows = 24;
+self.dsReadLine = (prompt, secret) => new Promise((resolve) => {
+  save();
+  interrupted = false;
+  pendingLine = resolve;
+  postMessage({type: "input", prompt, secret});
+});
+self.dsSleep = (ms) => new Promise((resolve) => {
+  if (interrupted) { interrupted = false; resolve(true); return; }
+  const timer = setTimeout(() => { pendingSleep = null; resolve(false); }, ms);
+  pendingSleep = () => { clearTimeout(timer); pendingSleep = null; interrupted = false; resolve(true); };
+});
+
+self.dsPoll = () => new Promise((resolve) => setTimeout(() => {
+  const hit = interrupted; interrupted = false; resolve(hit);
+}, 0));
+
+function save() {
+  if (!persistent) return syncChain;
+  syncChain = syncChain.then(() => new Promise((res) => pyodide.FS.syncfs(false, () => res())));
+  return syncChain;
+}
+
+function clean(rel) {
+  const parts = String(rel || "").split("/").filter((p) => p && p !== ".");
+  if (parts.some((p) => p === "..")) throw new Error("bad path");
+  return parts.length ? FILES + "/" + parts.join("/") : FILES;
+}
+
+function walk(dir) {
+  const FS = pyodide.FS, out = [];
+  for (const name of FS.readdir(dir)) {
+    if (name === "." || name === ".." || name.startsWith(".")) continue;
+    const st = FS.stat(dir + "/" + name);
+    out.push({name, dir: FS.isDir(st.mode), size: st.size, mtime: st.mtime.getTime ? st.mtime.getTime() : +st.mtime});
+  }
+  return out;
+}
+
+function removeTree(path) {
+  const FS = pyodide.FS;
+  if (FS.isDir(FS.stat(path).mode)) {
+    for (const n of FS.readdir(path)) if (n !== "." && n !== "..") removeTree(path + "/" + n);
+    FS.rmdir(path);
+  } else FS.unlink(path);
+}
+
+async function fsCall(op, a) {
+  const FS = pyodide.FS;
+  switch (op) {
+    case "list": return walk(clean(a.dir));
+    case "read": return FS.readFile(clean(a.path));
+    case "write": {
+      const p = clean(a.path);
+      FS.mkdirTree(p.slice(0, p.lastIndexOf("/")));
+      FS.writeFile(p, a.data);
+      await save(); return true;
+    }
+    case "mkdir": FS.mkdirTree(clean(a.path)); await save(); return true;
+    case "delete": removeTree(clean(a.path)); await save(); return true;
+    case "rename": FS.rename(clean(a.from), clean(a.to)); await save(); return true;
+  }
+  throw new Error("unknown file operation " + op);
+}
+
+async function boot(msg) {
+  self.dsRecursionLimit = msg.recursionLimit || 0;
+  postMessage({type: "progress", text: "Downloading Python…", pct: 10});
+  importScripts(msg.pyodideUrl + "pyodide.js");
+  pyodide = await loadPyodide({indexURL: msg.pyodideUrl});
+  postMessage({type: "progress", text: "Starting DeltaScript…", pct: 85});
+  pyodide.FS.mkdirTree(LIB);
+  for (const [name, source] of Object.entries(msg.files)) pyodide.FS.writeFile(LIB + "/" + name, source);
+  pyodide.FS.mkdirTree(FILES);
+  try {
+    pyodide.FS.mount(pyodide.FS.filesystems.IDBFS, {}, FILES);
+    await new Promise((res, rej) => pyodide.FS.syncfs(true, (err) => err ? rej(err) : res()));
+    persistent = true;
+  } catch (e) {
+    persistent = false;
+  }
+  const jspi = typeof WebAssembly.Suspending === "function";
+  postMessage({type: "ready", persistent, jspi});
+  if (!jspi) return;
+  try {
+    await pyodide.runPythonAsync(
+      "import sys\nsys.path.insert(0, '/home/pyodide/lib')\nimport deltascript.browser\ndeltascript.browser.main()");
+  } catch (e) {
+    postMessage({type: "out", text: "\r\n\x1b[31mDeltaScript crashed: " + e.message + "\x1b[0m\r\n"});
+  }
+}
+
+self.onmessage = async (event) => {
+  const m = event.data;
+  if (m.type === "init") {
+    try { await boot(m); }
+    catch (e) { postMessage({type: "fatal", text: String(e && e.message || e)}); }
+  } else if (m.type === "line") {
+    const resolve = pendingLine; pendingLine = null;
+    if (resolve) resolve(m.text);
+  } else if (m.type === "interrupt") {
+    postMessage({type: "interruptAck"});
+    interrupted = true;
+    if (pendingSleep) pendingSleep();
+  } else if (m.type === "resize") {
+    self.dsTermCols = m.cols; self.dsTermRows = m.rows;
+  } else if (m.type === "fs") {
+    try {
+      const result = await fsCall(m.op, m.args || {});
+      postMessage({type: "fsResult", id: m.id, ok: true, result});
+    } catch (e) {
+      postMessage({type: "fsResult", id: m.id, ok: false, error: String(e && e.message || e)});
+    }
+  }
+};
+</script>
+
+<script>
+{
+// ---- the page: terminal, line editing, file manager ----
+const PYODIDE_URL = window.DELTASCRIPT_PYODIDE_URL || "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/";
+const DS_FILES = /*__DELTASCRIPT_FILES__*/{};
+
+const $ = (id) => document.getElementById(id);
+const statusEl = $("status");
+const setStatus = (text, err) => { statusEl.textContent = text; statusEl.classList.toggle("err", !!err); };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+// -- terminal --
+const term = new Terminal({
+  convertEol: true, cursorBlink: true, scrollback: 5000, fontSize: 15,
+  fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
+  theme: {background: "#07100a", foreground: "#d8f5df", cursor: "#3ddc6f", selectionBackground: "#2a5a37",
+          green: "#3ddc6f", brightGreen: "#7dffa6", red: "#ff5a4e", brightRed: "#ff8a80"},
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open($("term"));
+const doFit = () => { try { fit.fit(); } catch (e) {} if (worker) worker.postMessage({type: "resize", cols: term.cols, rows: term.rows}); };
+new ResizeObserver(doFit).observe($("term"));
+
+// -- worker lifecycle --
+let worker = null, ready = false, busyTimer = null;
+const fsWaiters = new Map(); let fsId = 0;
+
+function startWorker() {
+  const blob = new Blob([$("workerSource").textContent], {type: "text/javascript"});
+  worker = new Worker(URL.createObjectURL(blob));
+  ready = false;
+  worker.onmessage = onWorkerMessage;
+  worker.onerror = (e) => fatal(e.message || "the worker failed to start");
+  worker.postMessage({type: "init", pyodideUrl: PYODIDE_URL, files: DS_FILES, recursionLimit: window.DELTASCRIPT_RECURSION_LIMIT || 0});
+  doFit();
+}
+
+function fatal(text) {
+  $("loading").hidden = true;
+  setStatus("Couldn't start: " + text, true);
+  term.write("\r\n\x1b[31mCouldn't start DeltaScript: " + text + "\x1b[0m\r\n" +
+             "Check your internet connection (Python is downloaded the first time) and reload the page.\r\n");
+}
+
+function onWorkerMessage(e) {
+  const m = e.data;
+  switch (m.type) {
+    case "out": term.write(m.text); break;
+    case "progress": $("loadText").textContent = m.text; $("progress").firstElementChild.style.width = m.pct + "%"; break;
+    case "ready":
+      ready = true;
+      $("loading").hidden = true;
+      $("storageNote").textContent = m.persistent
+        ? "Files are saved in this browser, so they'll still be here next time."
+        : "This browser is blocking storage, so files disappear when you close the page. Download anything you want to keep.";
+      if (!m.jspi) {
+        setStatus("This browser is too old", true);
+        term.write("\x1b[31mDeltaScript needs a newer browser (Chrome or Edge 137+, or a recent Firefox).\x1b[0m\r\n");
+      } else setStatus(m.persistent ? "Ready · files saved in this browser" : "Ready · files are temporary");
+      term.focus();
+      break;
+    case "input": beginInput(m.prompt, m.secret); break;
+    case "openFiles": openFm(); break;
+    case "interruptAck": clearTimeout(busyTimer); if (statusEl.classList.contains("err")) setStatus("Ready"); break;
+    case "fsResult": {
+      const w = fsWaiters.get(m.id); fsWaiters.delete(m.id);
+      if (w) m.ok ? w.resolve(m.result) : w.reject(new Error(m.error));
+      break;
+    }
+    case "fatal": fatal(m.text); break;
+  }
+}
+
+// Force-stopping the worker mid-program can crash the browser tab, so if Ctrl-C
+// isn't noticed in time we only explain how to get out.
+function stillBusy() {
+  term.write("\r\n\x1b[33m[Still busy. Press Ctrl+C again to keep trying, or reload the page to stop it. Your files are saved.]\x1b[0m\r\n");
+  setStatus("Busy… reload the page to stop", true);
+}
+
+function fs(op, args) {
+  return new Promise((resolve, reject) => {
+    if (!ready) { reject(new Error("DeltaScript is still starting")); return; }
+    const id = ++fsId;
+    fsWaiters.set(id, {resolve, reject});
+    worker.postMessage({type: "fs", id, op, args});
+  });
+}
+
+// -- line editing --
+let inputActive = false, prompt = "", secret = false, line = "", cursor = 0;
+const history = []; let histPos = 0; let typeahead = "";
+
+function beginInput(p, s) {
+  prompt = p; secret = s; line = ""; cursor = 0; inputActive = true; histPos = history.length;
+  setStatus(ready ? statusEl.textContent.replace(/^Running…/, "Ready") : statusEl.textContent);
+  term.write(prompt);
+  if (typeahead) { const t = typeahead; typeahead = ""; handleKeys(t); }
+}
+
+function redraw() {
+  const shown = secret ? "*".repeat(line.length) : line;
+  let out = "\r" + prompt + shown + "\x1b[K";
+  const back = line.length - cursor;
+  if (back > 0) out += `\x1b[${back}D`;
+  term.write(out);
+}
+
+function submit(text) {
+  inputActive = false;
+  term.write("\r\n");
+  if (!secret && text.trim() && history[history.length - 1] !== text) history.push(text);
+  worker.postMessage({type: "line", text});
+}
+
+function interrupt() {
+  if (!ready) return;
+  term.write("^C");
+  if (inputActive) { submit("\x03"); return; }
+  worker.postMessage({type: "interrupt"});
+  clearTimeout(busyTimer);
+  busyTimer = setTimeout(stillBusy, 3000);
+}
+
+function handleKeys(data) {
+  if (!inputActive) {
+    if (data.includes("\x03")) { typeahead = ""; interrupt(); }
+    else typeahead += data;
+    return;
+  }
+  const keys = {"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left", "\x1b[H": "home",
+                "\x1b[F": "end", "\x1bOH": "home", "\x1bOF": "end", "\x1b[3~": "del", "\x1b[1~": "home", "\x1b[4~": "end"};
+  let i = 0;
+  while (i < data.length) {
+    if (!inputActive) { typeahead += data.slice(i); return; }
+    const seq = Object.keys(keys).find((k) => data.startsWith(k, i));
+    if (seq) {
+      const k = keys[seq]; i += seq.length;
+      if (k === "left" && cursor > 0) cursor--;
+      else if (k === "right" && cursor < line.length) cursor++;
+      else if (k === "home") cursor = 0;
+      else if (k === "end") cursor = line.length;
+      else if (k === "del" && cursor < line.length) line = line.slice(0, cursor) + line.slice(cursor + 1);
+      else if ((k === "up" || k === "down") && !secret && history.length) {
+        histPos = Math.max(0, Math.min(history.length, histPos + (k === "up" ? -1 : 1)));
+        line = history[histPos] || ""; cursor = line.length;
+      }
+      redraw(); continue;
+    }
+    const ch = data[i++];
+    if (ch === "\r" || ch === "\n") { if (ch === "\r" && data[i] === "\n") i++; submit(line); }
+    else if (ch === "\x7f" || ch === "\b") { if (cursor > 0) { line = line.slice(0, cursor - 1) + line.slice(cursor); cursor--; redraw(); } }
+    else if (ch === "\x03") { interrupt(); }
+    else if (ch === "\x04") { if (!line) { term.write("^D"); submit("\x04"); } }
+    else if (ch === "\x0c") { term.write("\x1b[H\x1b[2J"); redraw(); }
+    else if (ch === "\x01") { cursor = 0; redraw(); }
+    else if (ch === "\x05") { cursor = line.length; redraw(); }
+    else if (ch === "\x15") { line = line.slice(cursor); cursor = 0; redraw(); }
+    else if (ch === "\t") { line = line.slice(0, cursor) + "    " + line.slice(cursor); cursor += 4; redraw(); }
+    else if (ch === "\x1b") { /* lone escape: ignore */ }
+    else if (ch >= " ") { line = line.slice(0, cursor) + ch + line.slice(cursor); cursor++; redraw(); }
+  }
+}
+term.onData(handleKeys);
+
+term.attachCustomKeyEventHandler((e) => {
+  if (e.type !== "keydown") return true;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); openFm(); return false; }
+  if (ctrl && e.key.toLowerCase() === "c" && term.hasSelection()) {
+    navigator.clipboard?.writeText(term.getSelection()).catch(() => {}); term.clearSelection(); return false;
+  }
+  if (ctrl && e.key.toLowerCase() === "v") return false;   // let the browser paste
+  return true;
+});
+
+// -- file manager --
+const fm = $("fm"); let fmDir = ""; let editingPath = null; let pendingDelete = null;
+
+function openFm() { fm.hidden = false; showBrowse(); refresh(); $("uploadBtn").focus(); }
+function closeFm() { fm.hidden = true; term.focus(); }
+function showBrowse() { $("fmBrowse").hidden = false; $("fmEdit").hidden = true; $("confirm").hidden = true; editingPath = null; }
+const join = (dir, name) => (dir ? dir + "/" : "") + name;
+const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
+const fmtTime = (t) => new Date(t).toLocaleString([], {dateStyle: "short", timeStyle: "short"});
+
+async function refresh() {
+  const parts = fmDir ? fmDir.split("/") : [];
+  $("crumbs").innerHTML = '<a data-dir="">files</a>' + parts.map((p, i) =>
+    ' / <a data-dir="' + esc(parts.slice(0, i + 1).join("/")) + '">' + esc(p) + "</a>").join("");
+  let items;
+  try { items = await fs("list", {dir: fmDir}); }
+  catch (e) { $("fileRows").innerHTML = ""; $("emptyMsg").hidden = false; $("emptyMsg").textContent = e.message; return; }
+  items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+  $("emptyMsg").hidden = items.length > 0;
+  $("emptyMsg").textContent = "No files here yet. Upload some, or drop them on this window.";
+  $("fileRows").innerHTML = items.map((f) => {
+    const p = esc(join(fmDir, f.name));
+    return "<tr><td class=name><a data-open=\"" + p + "\" data-isdir=\"" + (f.dir ? 1 : 0) + "\">" + esc(f.name) + (f.dir ? "/" : "") + "</a></td>" +
+      "<td class=\"num hide-sm\">" + (f.dir ? "" : fmtSize(f.size)) + "</td><td class=\"num hide-sm\">" + fmtTime(f.mtime) + "</td>" +
+      "<td class=act>" + (f.dir ? "" : "<button data-dl=\"" + p + "\">Download</button> ") +
+      "<button data-rename=\"" + p + "\">Rename</button> <button class=danger data-del=\"" + p + "\">Delete</button></td></tr>";
+  }).join("");
+}
+
+$("crumbs").addEventListener("click", (e) => { const d = e.target.dataset.dir; if (d !== undefined) { fmDir = d; refresh(); } });
+$("fileRows").addEventListener("click", async (e) => {
+  const t = e.target, d = t.dataset;
+  try {
+    if (d.open !== undefined) {
+      if (d.isdir === "1") { fmDir = d.open; refresh(); }
+      else await openEditor(d.open);
+    } else if (d.dl) {
+      const data = await fs("read", {path: d.dl});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([data]));
+      a.download = d.dl.split("/").pop();
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } else if (d.rename) {
+      editingPath = null;
+      const name = d.rename.split("/").pop();
+      openNameEditor("Rename " + name, name, async (newName) => {
+        await fs("rename", {from: d.rename, to: join(fmDir, newName)});
+      });
+    } else if (d.del) {
+      pendingDelete = d.del;
+      $("confirmText").textContent = "Delete " + d.del + "? This can't be undone.";
+      $("confirm").hidden = false; $("confirmYes").focus();
+    }
+  } catch (err) { alertFm(err.message); }
+});
+
+function alertFm(text) { $("emptyMsg").hidden = false; $("emptyMsg").textContent = "Problem: " + text; }
+
+$("confirmYes").onclick = async () => {
+  const p = pendingDelete; pendingDelete = null; $("confirm").hidden = true;
+  try { await fs("delete", {path: p}); } catch (e) { alertFm(e.message); }
+  refresh();
+};
+$("confirmNo").onclick = () => { pendingDelete = null; $("confirm").hidden = true; };
+
+let nameOnly = null;
+function openNameEditor(title, value, onSave) {
+  $("fmBrowse").hidden = true; $("fmEdit").hidden = false;
+  $("editText").hidden = true; $("editName").value = value; nameOnly = onSave;
+  $("editName").focus(); $("editName").select();
+}
+
+async function openEditor(path) {
+  const data = await fs("read", {path});
+  const text = new TextDecoder("utf-8", {fatal: false}).decode(data);
+  if (data.length > 2 * 1024 * 1024 || data.includes(0)) { alertFm(path + " isn't a text file, so it can't be edited here. Download it instead."); return; }
+  editingPath = path; nameOnly = null;
+  $("fmBrowse").hidden = true; $("fmEdit").hidden = false; $("editText").hidden = false;
+  $("editName").value = path; $("editText").value = text; $("editText").focus();
+}
+
+$("newFileBtn").onclick = () => {
+  editingPath = ""; nameOnly = null;
+  $("fmBrowse").hidden = true; $("fmEdit").hidden = false; $("editText").hidden = false;
+  $("editName").value = join(fmDir, "new.ds"); $("editText").value = 'print("Hello from DeltaScript!")\n';
+  $("editName").focus(); $("editName").select();
+};
+$("newFolderBtn").onclick = () => openNameEditor("New folder", "new-folder", async (name) => fs("mkdir", {path: join(fmDir, name)}));
+
+$("saveEdit").onclick = async () => {
+  const name = $("editName").value.trim();
+  if (!name) { $("editName").focus(); return; }
+  try {
+    if (nameOnly) await nameOnly(name);
+    else {
+      await fs("write", {path: name, data: new TextEncoder().encode($("editText").value)});
+      if (editingPath && editingPath !== name) await fs("delete", {path: editingPath}).catch(() => {});
+    }
+    showBrowse(); refresh();
+  } catch (e) { $("editName").value = name; alert_inline(e.message); }
+};
+function alert_inline(text) { $("editName").setCustomValidity(text); $("editName").reportValidity(); setTimeout(() => $("editName").setCustomValidity(""), 3000); }
+$("cancelEdit").onclick = () => { showBrowse(); refresh(); };
+
+async function upload(fileList) {
+  const files = Array.from(fileList || []);   // copy: the browser may clear the list while we wait
+  if (!files.length) return;
+  if (fm.hidden) openFm();
+  for (const f of files) {
+    try { await fs("write", {path: join(fmDir, f.name), data: new Uint8Array(await f.arrayBuffer())}); }
+    catch (e) { alertFm("couldn't upload " + f.name + ": " + e.message); }
+  }
+  refresh();
+}
+$("uploadBtn").onclick = () => $("uploadInput").click();
+$("uploadInput").onchange = (e) => { upload(e.target.files); e.target.value = ""; };
+$("filesBtn").onclick = openFm;
+$("closeFm").onclick = closeFm;
+fm.addEventListener("click", (e) => { if (e.target === fm) closeFm(); });
+
+window.addEventListener("keydown", (e) => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); fm.hidden ? openFm() : closeFm(); }
+  else if (e.key === "Escape" && !fm.hidden) {
+    e.preventDefault();
+    if (!$("fmEdit").hidden || !$("confirm").hidden) { showBrowse(); refresh(); } else closeFm();
+  } else if (ctrl && e.key.toLowerCase() === "s" && !$("fmEdit").hidden) { e.preventDefault(); $("saveEdit").click(); }
+}, true);
+
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging"); upload(e.dataTransfer.files); });
+
+setStatus("Loading Python…");
+startWorker();
+
+}
+</script>
+</body>
+</html>

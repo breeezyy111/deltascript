@@ -74,6 +74,8 @@ class Shell:
             "explain": self.cmd_explain,
             "hdisplay": self.cmd_hdisplay,
             "hckdisplay": self.cmd_hckdisplay,
+            "run": self.cmd_run,
+            "files": self.cmd_files,
         }
         from .diagnostics import DIAGNOSTICS
         for name in DIAGNOSTICS:
@@ -286,6 +288,40 @@ class Shell:
                            clear=lambda: self.system.clear_screen(self.out))
         self.out.write(self.color_code())
 
+    def cmd_run(self, args):
+        from .interpreter import ExitSignal, Interpreter
+        if not args:
+            raise CommandError("usage: run <file.ds> [args...]")
+        path = args[0]
+        if not os.path.exists(path) and os.path.isfile(path + ".ds"):
+            path += ".ds"
+        _require_file(path)
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        try:
+            Interpreter(out=self.out, argv=args[1:]).run(source)
+        except DeltaError as err:
+            self.say(format_error(err, source, path))
+        except ExitSignal as sig:
+            if sig.code:
+                self.say(f"({path} stopped with exit code {sig.code})")
+
+    def cmd_files(self, args):
+        folder = args[0] if args else "."
+        if not os.path.isdir(folder):
+            raise CommandError(f"'{folder}' isn't a folder")
+        entries = sorted(os.scandir(folder), key=lambda e: (not e.is_dir(), e.name.lower()))
+        entries = [e for e in entries if not e.name.startswith(".")]
+        if not entries:
+            self.say(f"No files in {os.path.abspath(folder)} yet.")
+            return
+        self.say(f"Files in {os.path.abspath(folder)}:")
+        for e in entries:
+            if e.is_dir():
+                self.say(f"  {e.name}/")
+            else:
+                self.say(f"  {e.name.ljust(30)} {format_size(e.stat().st_size):>9}")
+
     def cmd_diagnostic(self, name, args):
         from .diagnostics import DiagError, run_diagnostic
         try:
@@ -386,6 +422,11 @@ class Shell:
         with open(out_path, "wb") as f:
             f.write(data)
         self.say(f"Decrypted '{path}' -> '{out_path}'.")
+
+
+def format_size(n):
+    from .diagnostics import fmt_bytes
+    return fmt_bytes(n)
 
 
 def _parse_number(text):

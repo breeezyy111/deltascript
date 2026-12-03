@@ -114,6 +114,8 @@ def repl(shell=None):
                         print("\ncancelled")
                     except EOFError:
                         print("\ncancelled")
+                    except Exception as err:
+                        print(f"error: something went wrong inside '{stripped.split()[0]}': {err!r}")
                     continue
                 if looks_like_shell_command(line):
                     print("That looks like a terminal command, but you're inside DeltaScript.\n"
@@ -135,6 +137,9 @@ def repl(shell=None):
                 return sig.code
             except KeyboardInterrupt:
                 print("\ninterrupted")
+                continue
+            except Exception as err:
+                print(f"error: something went wrong inside DeltaScript: {err!r}")
                 continue
             if result is not _NOTHING and result is not None:
                 print(repr_value(result))

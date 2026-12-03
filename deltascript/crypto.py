@@ -29,8 +29,46 @@ class DecryptionError(Exception):
     pass
 
 
+def pbkdf2_sha256_pure(password, salt, iterations, dklen):
+    """PBKDF2-HMAC-SHA256 (RFC 8018) for Pythons without hashlib.pbkdf2_hmac."""
+    block = 64
+    if len(password) > block:
+        password = hashlib.sha256(password).digest()
+    password = password.ljust(block, b"\0")
+    inner = hashlib.sha256(bytes(b ^ 0x36 for b in password))
+    outer = hashlib.sha256(bytes(b ^ 0x5C for b in password))
+
+    def prf(data):
+        i, o = inner.copy(), outer.copy()
+        i.update(data)
+        o.update(i.digest())
+        return o.digest()
+
+    out = b""
+    counter = 1
+    while len(out) < dklen:
+        u = prf(salt + counter.to_bytes(4, "big"))
+        acc = int.from_bytes(u, "big")
+        for _ in range(iterations - 1):
+            u = prf(u)
+            acc ^= int.from_bytes(u, "big")
+        out += acc.to_bytes(32, "big")
+        counter += 1
+    return out[:dklen]
+
+
+def _pbkdf2_default(password, salt, iterations, dklen):
+    if hasattr(hashlib, "pbkdf2_hmac"):
+        return hashlib.pbkdf2_hmac("sha256", password, salt, iterations, dklen=dklen)
+    return pbkdf2_sha256_pure(password, salt, iterations, dklen)
+
+
+# Replaceable: the browser version swaps in the browser's built-in (much faster) PBKDF2.
+pbkdf2 = _pbkdf2_default
+
+
 def _derive_keys(password, salt):
-    key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, ITERATIONS, dklen=64)
+    key = pbkdf2(password.encode("utf-8"), salt, ITERATIONS, 64)
     return key[:32], key[32:]
 
 

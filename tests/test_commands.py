@@ -358,5 +358,23 @@ class TestDefine(FileTestCase):
         self.assertTrue(shell.is_command("explain ="))
 
 
+class TestPbkdf2Fallback(unittest.TestCase):
+    def test_pure_python_matches_hashlib(self):
+        import hashlib
+        for pw, salt, n, dk in [(b"pw", b"salt", 1, 32), (b"password", b"NaCl" * 4, 50, 64),
+                                (b"x" * 100, b"s", 3, 20)]:
+            self.assertEqual(crypto.pbkdf2_sha256_pure(pw, salt, n, dk),
+                             hashlib.pbkdf2_hmac("sha256", pw, salt, n, dklen=dk))
+
+    def test_replaceable(self):
+        original = crypto.pbkdf2
+        try:
+            crypto.pbkdf2 = lambda pw, salt, n, dk: b"k" * dk
+            blob = crypto.encrypt(b"hi", "pw")
+            self.assertEqual(crypto.decrypt(blob, "anything"), b"hi")
+        finally:
+            crypto.pbkdf2 = original
+
+
 if __name__ == "__main__":
     unittest.main()

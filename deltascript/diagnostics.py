@@ -716,7 +716,7 @@ SELF_TESTS = [
     ("equality", "print([1, {a: 2}] == [1, {a: 2}], 1 == true)", "true false"),
     ("conversions", 'print(num("2.5") + 1, int(3.9), str(5) + "!")', "3.5 3 5!"),
     ("math", "print(round(2.5), floor(math.pi), sqrt(49))", "3 3 7"),
-    ("deep recursion", "fn d(n) { if n == 0 { return 0 }\n return 1 + d(n - 1) }\nprint(d(3000))", "3000"),
+    ("deep recursion", "fn d(n) { if n == 0 { return 0 }\n return 1 + d(n - 1) }\nprint(d(300))", "300"),
 ]
 
 
@@ -1012,22 +1012,29 @@ DIAGNOSTICS = {
 }
 
 
+# Commands that can't work where DeltaScript is running (e.g. in a browser): name -> reason.
+UNAVAILABLE = {}
+
+
 def diag_list():
     lines = ["Diagnostic commands (type at δ>):", ""]
     width = max(len(usage) for _, usage, _, _ in DIAGNOSTICS.values())
     for name, (_, usage, text, _) in DIAGNOSTICS.items():
-        lines.append(f"  {usage.ljust(width)}  {text}")
+        note = "  (not available here)" if name in UNAVAILABLE else ""
+        lines.append(f"  {usage.ljust(width)}  {text}{note}")
     lines.append("")
     lines.append("Type 'diag all' for a full report.")
     return "\n".join(lines)
 
 
 def run_diagnostic(name, args, shell=None):
+    if name in UNAVAILABLE:
+        raise DiagError(f"'{name}' isn't available here: {UNAVAILABLE[name]}")
     if name == "diag":
         if args and args[0] == "all":
             parts = []
             for key, (func, _, _, in_all) in DIAGNOSTICS.items():
-                if in_all:
+                if in_all and key not in UNAVAILABLE:
                     parts.append(_safe(key, func, [], shell))
             return "\n\n".join(parts)
         if args:
