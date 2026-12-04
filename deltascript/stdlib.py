@@ -8,8 +8,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .errors import DeltaRuntimeError
 from .values import (
-    Builtin, check_key, contains, ds_cmp, ds_equal, format_number, is_callable,
-    is_num, repr_value, to_int, to_str, truthy, type_name,
+    Builtin, DSSet, EnumValue, StructInstance, check_key, contains, ds_cmp, ds_equal,
+    format_number, is_callable, is_num, repr_value, to_int, to_str, truthy, type_name,
 )
 
 # -- registration helpers ------------------------------------------------
@@ -18,6 +18,7 @@ GLOBALS = {}
 LIST_METHODS = {}
 STRING_METHODS = {}
 MAP_METHODS = {}
+SET_METHODS = {}
 
 
 def _register(table, name, min_args, max_args):
@@ -53,12 +54,17 @@ def want(fname, value, kind):
 
 def install(interp, argv):
     for name, (func, lo, hi) in GLOBALS.items():
-        interp.globals.define(name, Builtin(name, func, lo, hi), const=True)
-    interp.globals.define("math", _math_module(), const=True)
+        interp.builtins.define(name, Builtin(name, func, lo, hi), const=True)
+    interp.builtins.define("math", _math_module(), const=True)
+    for name, make in MODULES.items():
+        interp.builtins.define(name, make(), const=True)
     interp.globals.define("args", list(argv))
 
 
-_TABLES = {list: LIST_METHODS, str: STRING_METHODS, dict: MAP_METHODS, range: LIST_METHODS}
+MODULES = {}   # name -> function building the module map (json, file, folder, http)
+
+_TABLES = {list: LIST_METHODS, str: STRING_METHODS, dict: MAP_METHODS, range: LIST_METHODS,
+           DSSet: SET_METHODS}
 
 
 def bind_method(obj, name):
@@ -94,7 +100,7 @@ def _input(interp, prompt=""):
 
 @builtin("len", 1)
 def _len(interp, v):
-    if type(v) in (str, list, dict, range):
+    if type(v) in (str, list, dict, range, DSSet):
         return len(v)
     raise DeltaRuntimeError(f"len() expects a string, list, map or range, got {type_name(v)}")
 
@@ -154,11 +160,29 @@ def _bool(interp, v):
 
 @builtin("list", 1)
 def _list(interp, v):
-    if type(v) in (list, str, range):
+    if type(v) in (list, str, range, DSSet):
         return list(v)
     if type(v) is dict:
         return list(v.keys())
     raise DeltaRuntimeError(f"cannot convert a {type_name(v)} to a list")
+
+
+@builtin("set", 0, 1)
+def _set(interp, items=None):
+    if items is None:
+        return DSSet()
+    if type(items) in (list, str, range, DSSet):
+        return DSSet(items)
+    if type(items) is dict:
+        return DSSet(items.keys())
+    raise DeltaRuntimeError(f"set() expects a list, string, range or set, got {type_name(items)}")
+
+
+@builtin("assert_eq", 2, 3)
+def _assert_eq(interp, actual, expected, message=None):
+    if not ds_equal(actual, expected):
+        detail = f"expected {repr_value(expected)}, got {repr_value(actual)}"
+        raise DeltaRuntimeError(f"{to_str(message)}: {detail}" if message is not None else detail)
 
 
 @builtin("range", 1, 3)
@@ -308,6 +332,15 @@ def _math_module():
         return Builtin(f"math.{name}", call, nargs, nargs)
 
     module = {"pi": math.pi, "e": math.e, "tau": math.tau, "inf": math.inf}
+
+    def clamp(x, lo, hi):
+        if lo > hi:
+            raise DeltaRuntimeError("math.clamp(): the low limit is bigger than the high limit")
+        return max(lo, min(hi, x))
+
+    module["clamp"] = wrap("clamp", clamp, 3)
+    module["lerp"] = wrap("lerp", lambda a, b, t: a + (b - a) * t, 3)
+    module["sign"] = wrap("sign", lambda x: (x > 0) - (x < 0), 1)
     for name in ("sin", "cos", "tan", "asin", "acos", "atan", "exp", "log10", "log2"):
         module[name] = wrap(name, getattr(math, name))
     module["log"] = wrap("log", math.log)
@@ -660,3 +693,296 @@ def _m_merge(interp, m, other):
 def _m_clear(interp, m):
     m.clear()
     return m
+
+
+# -- set methods ---------------------------------------------------------
+
+T = SET_METHODS
+
+
+def _other_set(fname, other):
+    if type(other) is DSSet:
+        return other
+    if type(other) in (list, range, str):
+        return DSSet(other)
+    raise DeltaRuntimeError(f"{fname}() expects a set or list, got {type_name(other)}")
+
+
+@method(T, "len")
+def _t_len(interp, st):
+    return len(st)
+
+
+@method(T, "is_empty")
+def _t_is_empty(interp, st):
+    return not st.items
+
+
+@method(T, "add", 1)
+def _t_add(interp, st, item):
+    st.items[check_key(item, "set items")] = None
+    return st
+
+
+@method(T, "remove", 1)
+def _t_remove(interp, st, item):
+    return st.items.pop(check_key(item, "set items"), 0) is None
+
+
+@method(T, "has", 1)
+def _t_has(interp, st, item):
+    return contains(st, item)
+
+
+@method(T, "union", 1)
+def _t_union(interp, st, other):
+    return DSSet(list(st) + list(_other_set("union", other)))
+
+
+@method(T, "intersection", 1)
+def _t_intersection(interp, st, other):
+    o = _other_set("intersection", other).items
+    return DSSet(x for x in st if x in o)
+
+
+@method(T, "difference", 1)
+def _t_difference(interp, st, other):
+    o = _other_set("difference", other).items
+    return DSSet(x for x in st if x not in o)
+
+
+@method(T, "to_list")
+def _t_to_list(interp, st):
+    return list(st)
+
+
+@method(T, "copy")
+def _t_copy(interp, st):
+    return DSSet(st)
+
+
+@method(T, "clear")
+def _t_clear(interp, st):
+    st.items.clear()
+    return st
+
+
+# -- modules: json, file, folder, http -----------------------------------
+
+def _module(name, funcs):
+    """funcs: {name: (func, min_args, max_args)} -> a map of builtins."""
+    return {key: Builtin(f"{name}.{key}", f, lo, hi) for key, (f, lo, hi) in funcs.items()}
+
+
+def to_plain(value, path="value"):
+    """DeltaScript value -> something json can write."""
+    if value is None or type(value) in (bool, str, int):
+        return value
+    if type(value) is float:
+        if math.isinf(value) or math.isnan(value):
+            raise DeltaRuntimeError(f"json can't store {format_number(value)} ({path})")
+        return value
+    if type(value) in (list, range, DSSet):
+        return [to_plain(v, f"{path}[{i}]") for i, v in enumerate(value)]
+    if type(value) in (dict, StructInstance):
+        fields = value if type(value) is dict else value.fields
+        return {(k if type(k) is str else to_str(k)): to_plain(v, f"{path}.{k}") for k, v in fields.items()}
+    if type(value) is EnumValue:
+        return value.name
+    raise DeltaRuntimeError(f"json can't store a {type_name(value)} ({path})")
+
+
+def _json_module():
+    import json
+
+    def parse(interp, text):
+        try:
+            return json.loads(want("json.parse", text, "string"))
+        except json.JSONDecodeError as err:
+            raise DeltaRuntimeError(f"json.parse(): {err.msg} at line {err.lineno}, column {err.colno}")
+
+    def stringify(interp, value, indent=None):
+        if indent is not None:
+            indent = want("json.stringify", indent, "whole number")
+        return json.dumps(to_plain(value), indent=indent, ensure_ascii=False)
+
+    return _module("json", {"parse": (parse, 1, 1), "stringify": (stringify, 1, 2)})
+
+
+def _os_error(action, path, err):
+    reason = err.strerror or str(err)
+    return DeltaRuntimeError(f"can't {action} '{path}': {reason}")
+
+
+def _file_module():
+    import os
+    import shutil
+
+    def path_arg(fname, p):
+        return want(fname, p, "string")
+
+    def read(interp, path):
+        try:
+            with open(path_arg("file.read", path), encoding="utf-8") as f:
+                return f.read()
+        except OSError as err:
+            raise _os_error("read", path, err)
+
+    def write(interp, path, text):
+        try:
+            with open(path_arg("file.write", path), "w", encoding="utf-8") as f:
+                f.write(to_str(text))
+        except OSError as err:
+            raise _os_error("write", path, err)
+
+    def append(interp, path, text):
+        try:
+            with open(path_arg("file.append", path), "a", encoding="utf-8") as f:
+                f.write(to_str(text))
+        except OSError as err:
+            raise _os_error("add to", path, err)
+
+    def lines(interp, path):
+        return read(interp, path).splitlines()
+
+    def exists(interp, path):
+        return os.path.isfile(path_arg("file.exists", path))
+
+    def size(interp, path):
+        try:
+            return os.path.getsize(path_arg("file.size", path))
+        except OSError as err:
+            raise _os_error("check", path, err)
+
+    def delete(interp, path):
+        if os.path.isdir(path_arg("file.delete", path)):
+            raise DeltaRuntimeError(f"'{path}' is a folder; use folder.delete")
+        try:
+            os.remove(path)
+        except OSError as err:
+            raise _os_error("delete", path, err)
+
+    def copy(interp, src, dst):
+        try:
+            shutil.copyfile(path_arg("file.copy", src), path_arg("file.copy", dst))
+        except OSError as err:
+            raise _os_error("copy", src, err)
+
+    def move(interp, src, dst):
+        try:
+            shutil.move(path_arg("file.move", src), path_arg("file.move", dst))
+        except OSError as err:
+            raise _os_error("move", src, err)
+
+    return _module("file", {
+        "read": (read, 1, 1), "write": (write, 2, 2), "append": (append, 2, 2),
+        "lines": (lines, 1, 1), "exists": (exists, 1, 1), "size": (size, 1, 1),
+        "delete": (delete, 1, 1), "copy": (copy, 2, 2), "move": (move, 2, 2),
+    })
+
+
+def _folder_module():
+    import os
+    import shutil
+
+    def create(interp, path):
+        try:
+            os.makedirs(want("folder.create", path, "string"), exist_ok=True)
+        except OSError as err:
+            raise _os_error("create", path, err)
+
+    def list_(interp, path="."):
+        try:
+            names = os.listdir(want("folder.list", path, "string"))
+        except OSError as err:
+            raise _os_error("list", path, err)
+        return sorted((n for n in names if not n.startswith(".")), key=str.lower)
+
+    def exists(interp, path):
+        return os.path.isdir(want("folder.exists", path, "string"))
+
+    def delete(interp, path, everything=False):
+        want("folder.delete", path, "string")
+        if not os.path.isdir(path):
+            raise DeltaRuntimeError(f"there's no folder called '{path}'")
+        try:
+            if truthy(everything):
+                shutil.rmtree(path)
+            elif os.listdir(path):
+                raise DeltaRuntimeError(f"'{path}' isn't empty. Use folder.delete(\"{path}\", true) "
+                                        "to delete it and everything in it")
+            else:
+                os.rmdir(path)
+        except OSError as err:
+            raise _os_error("delete", path, err)
+
+    def current(interp):
+        return os.getcwd()
+
+    return _module("folder", {
+        "create": (create, 1, 1), "list": (list_, 0, 1), "exists": (exists, 1, 1),
+        "delete": (delete, 1, 2), "current": (current, 0, 0),
+    })
+
+
+def _urllib_request(method, url, body, headers):
+    """Desktop HTTP. Returns (status, text, headers dict)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw, status, hdrs = resp.read(), resp.status, resp.headers
+    except urllib.error.HTTPError as err:
+        raw, status, hdrs = err.read(), err.code, err.headers
+    except urllib.error.URLError as err:
+        raise DeltaRuntimeError(f"couldn't reach {url}: {err.reason}")
+    except TimeoutError:
+        raise DeltaRuntimeError(f"{url} took too long to answer")
+    charset = hdrs.get_content_charset() or "utf-8"
+    return status, raw.decode(charset, errors="replace"), {k.lower(): v for k, v in hdrs.items()}
+
+
+# Replaceable: the browser version sends requests through the browser instead.
+http_backend = _urllib_request
+
+
+def _http_module():
+    import json
+
+    def request(method, url, body=None, headers=None):
+        want(f"http.{method.lower()}", url, "string")
+        if not url.startswith(("http://", "https://")):
+            raise DeltaRuntimeError("web addresses must start with http:// or https://")
+        hdrs = {"User-Agent": "DeltaScript/0.1"}
+        if headers is not None:
+            for k, v in want(f"http.{method.lower()}", headers, "map").items():
+                hdrs[to_str(k)] = to_str(v)
+        data = None
+        if body is not None:
+            if type(body) in (dict, list, StructInstance):
+                data = json.dumps(to_plain(body)).encode()
+                hdrs.setdefault("Content-Type", "application/json")
+            else:
+                data = to_str(body).encode()
+        status, text, resp_headers = http_backend(method, url, data, hdrs)
+
+        def as_json(interp):
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError as err:
+                raise DeltaRuntimeError(f"the response isn't JSON: {err.msg}")
+
+        return {"status": status, "ok": 200 <= status < 300, "text": text,
+                "headers": resp_headers, "json": Builtin("response.json", as_json, 0, 0)}
+
+    def get(interp, url, headers=None):
+        return request("GET", url, None, headers)
+
+    def post(interp, url, body=None, headers=None):
+        return request("POST", url, body, headers)
+
+    return _module("http", {"get": (get, 1, 2), "post": (post, 1, 3)})
+
+
+MODULES.update(json=_json_module, file=_file_module, folder=_folder_module, http=_http_module)

@@ -1,0 +1,17 @@
+// import, spread, ??, sets, json and defer working together.
+import "lib/stats.ds"
+
+let scores = [72, 95, 88, 95, 61, 88]
+print("mean:   {round(stats.mean(...scores), 1)}")
+print("median: {stats.median(scores)}")
+print("unique: {set(scores)}")
+
+let report = {count: scores.len(), best: max(scores), worst: min(scores), note: nil}
+print(json.stringify(report))
+print("note:   {report.note ?? "(none)"}")
+
+fn save(results) {
+    defer print("done saving")
+    print("saving {results.len()} results...")
+}
+save(scores)

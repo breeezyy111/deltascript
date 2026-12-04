@@ -27,6 +27,7 @@ INFIX_PREC = {
     **{op: PREC_ASSIGN for op in ASSIGN_OPS},
     "?": PREC_TERNARY,
     "or": PREC_OR,
+    "??": PREC_OR,
     "and": PREC_AND,
     "==": PREC_EQUALITY, "!=": PREC_EQUALITY,
     "<": PREC_COMPARE, "<=": PREC_COMPARE, ">": PREC_COMPARE, ">=": PREC_COMPARE,
@@ -113,6 +114,22 @@ class Parser:
             return self.for_stmt()
         elif t == "try":
             return self.try_stmt()
+        elif t == "struct":
+            return self.struct_decl()
+        elif t == "enum":
+            return self.enum_decl()
+        elif t == "IDENT" and tok.value == "test" and self.peek(1).type == "STRING":
+            return self.test_decl()
+        elif t == "defer":
+            self.advance()
+            if self.check("{"):
+                body_tok = self.peek()
+                inner = n.Block(self.block(), body_tok.line)
+            else:
+                inner = n.ExprStmt(self.expression(), self.peek().line)
+            stmt = n.Defer(inner, tok.line)
+        elif t == "import":
+            stmt = self.import_stmt()
         elif t == "{":
             stmts = self.block()
             self.match(";")
@@ -175,12 +192,27 @@ class Parser:
         """Parse `(params) { body }` or `(params) => expr` after `fn [name]`."""
         self.expect("(", "'(' after fn")
         self.newline_ends.append(False)
-        params = []
+        params, defaults, rest = [], [], None
         while not self.check(")"):
+            if self.match("..."):
+                rest = self.expect("IDENT", "a name after '...'").value
+                if rest in params:
+                    raise self.error(self.peek(), f"duplicate parameter '{rest}'")
+                self.match(",")
+                if not self.check(")"):
+                    raise self.error(self.peek(), "'...rest' must be the last parameter")
+                break
             p = self.expect("IDENT", "a parameter name")
             if p.value in params:
                 raise self.error(p, f"duplicate parameter '{p.value}'")
+            default = None
+            if self.match("="):
+                default = self.expression()
+            elif any(d is not None for d in defaults):
+                raise self.error(p, f"parameter '{p.value}' needs a default value, "
+                                    "because a parameter before it has one")
             params.append(p.value)
+            defaults.append(default)
             if not self.match(","):
                 break
         self.expect(")", "')'")
@@ -194,10 +226,10 @@ class Parser:
                 self.newline_ends.append(True)
                 body = self.expression()
                 self.newline_ends.pop()
-                return n.FnExpr(name, params, body, True, line)
+                return n.FnExpr(name, params, body, True, line, defaults, rest)
             if not self.check("{"):
                 raise self.error(self.peek(), f"expected '{{' or '=>' but found {describe(self.peek())}")
-            return n.FnExpr(name, params, self.block(), False, line)
+            return n.FnExpr(name, params, self.block(), False, line, defaults, rest)
         finally:
             self.loop_depth = saved_loop
             self.fn_depth -= 1
@@ -257,6 +289,113 @@ class Parser:
         self.match(";")
         return n.Try(body, name, handler, kw.line)
 
+    def struct_decl(self):
+        kw = self.advance()
+        name = self.expect("IDENT", "a struct name").value
+        self.expect("{", "'{' after the struct name")
+        self.newline_ends.append(True)
+        fields, defaults, methods = [], [], []
+        while not self.check("}"):
+            if self.check("EOF"):
+                raise self.error(self.peek(), f"expected '}}' to end struct {name}")
+            if self.check("fn"):
+                fn_tok = self.advance()
+                mname = self.expect("IDENT", "a method name").value
+                if any(m.name == mname for m in methods):
+                    raise self.error(fn_tok, f"{name} already has a method '{mname}'")
+                methods.append(self.fn_rest(mname, fn_tok.line))
+            else:
+                field_tok = self.expect("IDENT", "a field name or 'fn'")
+                if field_tok.value in fields:
+                    raise self.error(field_tok, f"{name} already has a field '{field_tok.value}'")
+                fields.append(field_tok.value)
+                defaults.append(self.expression() if self.match("=") else None)
+            self.match(",")
+        self.advance()
+        self.newline_ends.pop()
+        clash = set(fields) & {m.name for m in methods}
+        if clash:
+            raise self.error(kw, f"'{clash.pop()}' is both a field and a method of {name}")
+        self.match(";")
+        return n.StructDecl(name, fields, defaults, methods, kw.line)
+
+    def enum_decl(self):
+        kw = self.advance()
+        name = self.expect("IDENT", "an enum name").value
+        self.expect("{", "'{' after the enum name")
+        self.newline_ends.append(False)
+        members = []
+        while not self.check("}"):
+            m = self.expect("IDENT", "an enum member name")
+            if m.value in members:
+                raise self.error(m, f"{name} already has a member '{m.value}'")
+            members.append(m.value)
+            if not self.match(","):
+                break
+        self.expect("}", "',' or '}'")
+        self.newline_ends.pop()
+        if not members:
+            raise self.error(kw, f"enum {name} needs at least one member")
+        self.match(";")
+        return n.EnumDecl(name, members, kw.line)
+
+    def test_decl(self):
+        kw = self.advance()
+        name = self.advance().value
+        body_tok = self.peek()
+        saved = self.fn_depth
+        self.fn_depth += 1          # `return` ends a test early
+        try:
+            body = n.Block(self.block(), body_tok.line)
+        finally:
+            self.fn_depth = saved
+        self.match(";")
+        return n.TestDecl(name, body, kw.line)
+
+    def import_stmt(self):
+        kw = self.advance()
+        path_tok = self.expect("STRING", "a file name in quotes, like import \"utils.ds\"")
+        path = path_tok.value
+        if self.check("IDENT") and self.peek().value == "as" and not self.peek().nl_before:
+            self.advance()
+            alias = self.expect("IDENT", "a name after 'as'").value
+        else:
+            stem = path.replace("\\", "/").rsplit("/", 1)[-1]
+            if stem.endswith(".ds"):
+                stem = stem[:-3]
+            if not stem.isidentifier():
+                raise self.error(path_tok, f"can't make a name from \"{path}\"; "
+                                           f"add one: import \"{path}\" as name")
+            alias = stem
+        return n.Import(path, alias, kw.line)
+
+    def match_expr(self, kw):
+        subject = None if self.check("{") else self.expression()
+        self.expect("{", "'{' to start the match arms")
+        self.newline_ends.append(True)
+        arms = []
+        while not self.check("}"):
+            if self.check("EOF"):
+                raise self.error(self.peek(), "expected '}' to end the match")
+            arm_tok = self.peek()
+            if arm_tok.type == "IDENT" and arm_tok.value == "_" and self.peek(1).type == "=>":
+                self.advance()
+                patterns = None
+            else:
+                patterns = [self.expression()]
+                while self.match("|"):
+                    patterns.append(self.expression())
+            self.expect("=>", "'=>' after the pattern")
+            if self.check("{"):
+                body, is_block = self.block(), True
+            else:
+                body, is_block = self.expression(), False
+            arms.append(n.MatchArm(patterns, body, is_block, arm_tok.line))
+            self.match(",")
+        self.advance()
+        self.newline_ends.pop()
+        return n.Match(subject, arms, kw.line)
+
     def return_stmt(self):
         kw = self.advance()
         if self.fn_depth == 0:
@@ -307,6 +446,8 @@ class Parser:
             return n.ListLit(self.sequence("]"), tok.line)
         if t == "{":
             return self.map_literal(tok)
+        if t == "match":
+            return self.match_expr(tok)
         if t == "fn":
             name = None
             if self.check("IDENT"):
@@ -336,7 +477,7 @@ class Parser:
             self.newline_ends.pop()
             else_ = self.expression(PREC_TERNARY - 1)
             return n.Ternary(left, then, else_, tok.line)
-        if t in ("and", "or"):
+        if t in ("and", "or", "??"):
             return n.Logical(t, left, self.expression(prec), tok.line)
         if t in ("..", "..="):
             return n.RangeExpr(left, self.expression(prec), t == "..=", tok.line)
@@ -359,7 +500,9 @@ class Parser:
         self.newline_ends.append(False)
         items = []
         while not self.check(close):
-            items.append(self.expression())
+            spread = self.match("...")
+            item = self.expression()
+            items.append(n.Spread(item, spread.line) if spread else item)
             if not self.match(","):
                 break
         self.expect(close, f"',' or '{close}'")

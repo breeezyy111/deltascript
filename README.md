@@ -50,6 +50,12 @@ delta -e 'print(2 ** 10)'
 delta script.ds arg1 arg2
 ```
 
+```bash
+delta test script.ds
+```
+
+The last one runs the `test` blocks in a file (see [Tests](#tests)).
+
 Script arguments are available in the global `args` list.
 
 ## Browser version
@@ -203,7 +209,9 @@ expressions can wrap. A line starting with `.` continues a method chain.
 | `list`     | `[1, "two", [3]]`                 |
 | `map`      | `{name: "Ada", "key with space": 1, [expr]: 2}` |
 | `range`    | `0..5` (0 to 4), `0..=5` (0 to 5) |
+| `set`      | `set([1, 2, 2])` (unique values)  |
 | `function` | `fn(x) => x * 2`                  |
+| your own   | `struct Player { ... }`, `enum Direction { ... }` |
 
 Only `nil` and `false` are falsy. `0`, `""` and `[]` are truthy.
 
@@ -218,7 +226,7 @@ From loosest to tightest binding:
 |-------------------------------|---------|
 | `=` `+=` `-=` `*=` `/=` `%=` `**=` | assignment |
 | `cond ? a : b`                | ternary |
-| `or` / `\|\|`                 | logical or (returns an operand) |
+| `or` / `\|\|`  `??`           | logical or (returns an operand); `a ?? b` is b only when a is nil |
 | `and` / `&&`                  | logical and (returns an operand) |
 | `not`                         | logical not |
 | `==` `!=`                     | deep equality |
@@ -288,6 +296,109 @@ fn make_counter() {              // closures capture variables
 A function without `return` returns `nil`. Calling with the wrong number of
 arguments is an error.
 
+Parameters can have defaults, and `...name` collects any extra arguments into a
+list. In a call or a list, `...list` spreads a list out:
+
+```js
+fn greet(name, greeting = "Hi") => "{greeting}, {name}!"
+greet("Max")                      // "Hi, Max!"
+
+fn total(...nums) => nums.sum()
+let more = [4, 5]
+total(1, 2, ...more)              // 12
+[0, ...more]                      // [0, 4, 5]
+```
+
+`defer` runs something when the function ends, even if it ends with an error.
+Several defers run last-first:
+
+```js
+fn work() {
+    defer print("cleaned up")
+    print("working...")
+}
+```
+
+### match
+
+Compare a value against patterns, top to bottom. `|` means "or", a range
+matches numbers inside it, and `_` matches anything. With no value, each
+pattern is a condition. Put `{ }` after `=>` to run statements.
+
+```js
+let grade = match score {
+    100 => "perfect"
+    90..100 => "A"
+    80..90 | 79 => "B"
+    _ => "keep going"
+}
+
+let size = match { n > 100 => "big", n > 10 => "medium", _ => "small" }
+```
+
+### Structs and enums
+
+```js
+struct Player {
+    name
+    health = 100                       // a default
+    fn heal(n) { self.health += n }    // a method; self is this player
+    fn alive() => self.health > 0
+}
+
+let p = Player("Max")                  // fields in order; defaults can be left out
+p.health -= 30
+p.heal(10)
+print(p)                               // Player { name: "Max", health: 80 }
+type(p)                                // "Player"
+
+enum Direction { north, south, east, west }
+let d = Direction.east
+d.name, d.index                        // "east", 2
+for dir in Direction { print(dir) }
+match d { Direction.east => "right", _ => "other" }
+```
+
+Setting a field a struct doesn't have (`p.helth = 1`) is an error, which
+catches typos.
+
+### Modules
+
+`import` runs another file and gives you what it defines:
+
+```js
+import "lib/stats.ds"                 // available as stats
+import "lib/stats.ds" as s            // or pick the name
+print(stats.mean(1, 2, 3))
+```
+
+Paths are relative to the importing file, `.ds` is optional, each file is
+loaded once, and names starting with `_` stay private. Importing in a circle
+(a imports b imports a) is reported as an error.
+
+### Tests
+
+```js
+fn add(a, b) => a + b
+
+test "addition works" {
+    assert_eq(add(2, 3), 5)
+}
+```
+
+Normal runs skip tests. `delta test file.ds` (or `test file.ds` at the prompt)
+runs them and reports each as PASS or FAIL, with the reason:
+
+```
+  PASS  addition works
+  FAIL  subtraction works
+        expected 1, got 3 (line 9)
+
+2 tests, 1 passed, 1 failed
+```
+
+A test typed at the `δ>` prompt runs straight away.
+
 ### Errors
 
 `throw` any value. `catch` receives the thrown value, or a message string
@@ -340,9 +451,29 @@ runtime error: cannot add number and string (use str() or "{...}" interpolation 
 | `assert(cond, message?)` | throw if `cond` is falsy |
 | `exit(code?)` | stop the program |
 
-`math` holds `pi`, `e`, `tau`, `inf`, `sin`, `cos`, `tan`, `asin`, `acos`,
-`atan`, `atan2`, `hypot`, `exp`, `log`, `log10`, `log2`, plus the rounding
-helpers above.
+| `set(list?)` | a set of unique values |
+| `assert_eq(actual, expected, message?)` | throw "expected X, got Y" if they differ |
+
+### Modules
+
+| Module | Functions |
+|---|---|
+| `math` | `pi`, `e`, `tau`, `inf`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `exp`, `log`, `log10`, `log2`, `clamp(x, lo, hi)`, `lerp(a, b, t)`, `sign(x)`, plus the rounding helpers above |
+| `json` | `parse(text)`, `stringify(value, indent?)` |
+| `file` | `read`, `write`, `append`, `lines`, `exists`, `size`, `delete`, `copy`, `move` |
+| `folder` | `create`, `list`, `exists`, `delete(path, everything?)`, `current` |
+| `http` | `get(url, headers?)`, `post(url, body, headers?)`: give `{status, ok, text, headers, json()}` |
+
+`folder.delete` refuses a folder that isn't empty unless you pass `true`.
+`http.post` sends maps and lists as JSON. In the browser version, many
+websites block `http` requests from web pages (CORS); the desktop has no such
+limit.
+
+### Set methods
+
+`add(x)`, `remove(x)`, `has(x)`, `len()`, `is_empty()`, `union(other)`,
+`intersection(other)`, `difference(other)`, `to_list()`, `copy()`, `clear()`.
+Sets keep the order items were added and work with `in` and `for`.
 
 ### List methods
 
@@ -393,6 +524,7 @@ deltascript/
   diagnostics.py  the 35 diagnostic commands
   system.py       sleep / close terminal / clear screen
   browser.py      glue for the browser version
+  testing.py      the test-block runner
 web/              browser version: template.html + build.py -> deltascript.html
 examples/         sample programs
 tests/            unit tests
@@ -406,9 +538,8 @@ python3 -m unittest discover -s tests -t .
 
 ## Ideas for next steps
 
-- `import "other.ds"` modules
-- default and rest parameters: `fn f(a, b = 2, ...rest)`
-- classes or structs with methods
-- `match` expressions
+- `ui.window`, `ui.button`... for simple apps (desktop windows and in-page in the browser)
+- `async` / `await` and generators (`yield`)
+- `format` and `lint` commands
 - a bytecode VM for speed
 - a syntax-highlighting extension for editors

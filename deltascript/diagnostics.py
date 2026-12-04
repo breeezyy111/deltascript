@@ -716,6 +716,14 @@ SELF_TESTS = [
     ("equality", "print([1, {a: 2}] == [1, {a: 2}], 1 == true)", "true false"),
     ("conversions", 'print(num("2.5") + 1, int(3.9), str(5) + "!")', "3.5 3 5!"),
     ("math", "print(round(2.5), floor(math.pi), sqrt(49))", "3 3 7"),
+    ("default params", 'fn hi(n, g = "Hi") => "{g} {n}"\nprint(hi("A"), hi("B", "Yo"))', "Hi A Yo B"),
+    ("rest params", "fn t(...n) => n.sum()\nprint(t(1, 2, 3))", "6"),
+    ("match", 'print(match 95 { 100 => "top", 90..100 => "high", _ => "low" })', "high"),
+    ("structs", "struct P { x, y = 2\n fn sum() => self.x + self.y }\nprint(P(1).sum())", "3"),
+    ("enums", "enum D { up, down }\nprint(D.down, D.down.index)", "D.down 1"),
+    ("sets", "print(set([1, 1, 2]).len(), 2 in set([2]))", "2 true"),
+    ("json", 'print(json.parse(json.stringify({a: [1, true]})).a)', "[1, true]"),
+    ("defer", 'fn f() { defer print("b")\n print("a") }\nf()', "a\nb"),
     ("deep recursion", "fn d(n) { if n == 0 { return 0 }\n return 1 + d(n - 1) }\nprint(d(300))", "300"),
 ]
 
@@ -994,7 +1002,7 @@ DIAGNOSTICS = {
     "selfmem": (d_selfmem, "selfmem", "How much memory DeltaScript itself is using.", True),
     "pyinfo": (d_pyinfo, "pyinfo", "The Python that runs DeltaScript.", True),
     "dsinfo": (d_dsinfo, "dsinfo", "DeltaScript version, location and counts.", True),
-    "selftest": (d_selftest, "selftest", "Run 25 quick checks that DeltaScript works correctly.", True),
+    "selftest": (d_selftest, "selftest", "Run quick checks that every part of DeltaScript works correctly.", True),
     "env": (d_env, "env [name]", "Environment variables (secret-looking ones are hidden).", False),
     "path": (d_path, "path", "Folders searched for programs, flagging missing ones.", True),
     "tools": (d_tools, "tools", "Which common tools (git, python, node...) are installed.", True),

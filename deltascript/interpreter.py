@@ -1,13 +1,15 @@
 """A tree-walking interpreter for DeltaScript."""
 
+import os
 import sys
 
 from . import nodes as n
 from .errors import DeltaRuntimeError
 from .parser import parse
+from .errors import DeltaError
 from .values import (
-    Builtin, DSFunction, binary_op, check_key, repr_value, to_int, to_str,
-    truthy, type_name, is_num,
+    BoundMethod, Builtin, DSFunction, DSSet, EnumType, EnumValue, StructInstance, StructType,
+    binary_op, check_key, contains, ds_equal, repr_value, to_int, to_str, truthy, type_name, is_num,
 )
 
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 200_000))
@@ -89,10 +91,17 @@ class Interpreter:
     tick_hook = None
     TICK_EVERY = 500
 
-    def __init__(self, out=None, argv=None, input_func=None):
+    def __init__(self, out=None, argv=None, input_func=None, base_dir=None):
         self.out = out if out is not None else sys.stdout
         self.input_func = input_func or input
-        self.globals = Environment()
+        self.builtins = Environment()          # print, len, math ...
+        self.globals = Environment(self.builtins)
+        self.base_dir = base_dir                # where `import` looks (None: current folder)
+        self.modules = {}                       # real path -> module map
+        self.loading = []                       # imports in progress (to catch cycles)
+        self.test_mode = "skip"                 # "skip", "now" (REPL) or "collect" (test runner)
+        self.tests = []
+        self.defer_frames = []
         self._ticks = 0
         self._exec = {}
         self._eval = {}
@@ -111,18 +120,34 @@ class Interpreter:
         self.execute_program(parse(source))
 
     def run_repl(self, source, env=None):
-        """Run source; return the value of a trailing expression statement (or _NOTHING)."""
+        """Run source; return the value of a trailing expression statement (or _NOTHING).
+
+        Tests written at the prompt run straight away.
+        """
         env = env or self.globals
-        stmts = parse(source)
-        if stmts and isinstance(stmts[-1], n.ExprStmt):
-            self.execute_program(stmts[:-1], env)
-            return self._guard(lambda: self.eval(stmts[-1].expr, env))
-        self.execute_program(stmts, env)
-        return _NOTHING
+        saved, self.test_mode = self.test_mode, "now"
+        try:
+            stmts = parse(source)
+            if stmts and isinstance(stmts[-1], n.ExprStmt):
+                return self._with_defers(lambda: (self.exec_block(stmts[:-1], env),
+                                                  self.eval(stmts[-1].expr, env))[1])
+            self._with_defers(lambda: self.exec_block(stmts, env))
+            return _NOTHING
+        finally:
+            self.test_mode = saved
 
     def execute_program(self, stmts, env=None):
         env = env or self.globals
-        self._guard(lambda: self.exec_block(stmts, env))
+        self._with_defers(lambda: self.exec_block(stmts, env))
+
+    def _with_defers(self, thunk):
+        self.defer_frames.append(None)
+        try:
+            return self._guard(thunk)
+        finally:
+            frame = self.defer_frames.pop()
+            if frame:
+                self._guard(lambda: self.run_defers(frame))
 
     def _guard(self, thunk):
         try:
@@ -217,7 +242,99 @@ class Interpreter:
             return list(enumerate(v)) if pairs else list(v)
         if t is dict:
             return list(v.items()) if pairs else list(v.keys())
+        if t is DSSet:
+            items = list(v)
+            return list(enumerate(items)) if pairs else items
+        if t is EnumType:
+            members = list(v.members.values())
+            return list(enumerate(members)) if pairs else members
         raise DeltaRuntimeError(f"cannot loop over a {type_name(v)}")
+
+    def exec_StructDecl(self, s, env):
+        methods = {m.name: DSFunction(m.name, m.params, m.body, m.is_expr, env, m.defaults, m.rest)
+                   for m in s.methods}
+        env.define(s.name, StructType(s.name, s.fields, s.defaults, methods, env))
+
+    def exec_EnumDecl(self, s, env):
+        env.define(s.name, EnumType(s.name, s.members))
+
+    def exec_Defer(self, s, env):
+        if not self.defer_frames:
+            self.defer_frames.append(None)
+        if self.defer_frames[-1] is None:
+            self.defer_frames[-1] = []
+        self.defer_frames[-1].append((s.stmt, env))
+
+    def run_defers(self, frame):
+        """Run deferred statements, last first. Every one runs even if another fails."""
+        error = None
+        for stmt, env in reversed(frame):
+            try:
+                self.exec(stmt, env)
+            except (DeltaRuntimeError, ThrowSignal) as err:
+                error = error or err
+        if error is not None:
+            raise error
+
+    # -- tests -------------------------------------------------------------
+
+    def exec_TestDecl(self, s, env):
+        if self.test_mode == "collect":
+            self.tests.append((s, env))
+        elif self.test_mode == "now":
+            ok, message = self.run_test(s, env)
+            mark = "\033[32mPASS\033[0m" if ok else "\033[31mFAIL\033[0m"
+            self.out.write(f"{mark} {s.name}" + ("" if ok else f": {message}") + "\n")
+
+    def run_test(self, s, env):
+        """Run one test block. Returns (passed, failure message)."""
+        def body():
+            try:
+                self.exec_block(s.body.stmts, Environment(env))
+            except ReturnSignal:
+                pass
+        try:
+            self._with_defers(body)
+        except DeltaRuntimeError as err:
+            where = f" (line {err.line})" if err.line else ""
+            return False, err.message + where
+        except (BreakSignal, ContinueSignal):
+            return True, ""
+        return True, ""
+
+    # -- import ------------------------------------------------------------
+
+    def exec_Import(self, s, env):
+        base = self.base_dir or os.getcwd()
+        path = os.path.join(base, s.path)
+        if not os.path.isfile(path) and os.path.isfile(path + ".ds"):
+            path += ".ds"
+        if not os.path.isfile(path):
+            raise DeltaRuntimeError(f"can't find \"{s.path}\" to import (looked in {base})")
+        key = os.path.realpath(path)
+        if key in self.loading:
+            chain = " -> ".join(os.path.basename(p) for p in self.loading[self.loading.index(key):])
+            raise DeltaRuntimeError(f"circular import: {chain} -> {os.path.basename(key)}")
+        if key not in self.modules:
+            self.modules[key] = self._load_module(key, s.path)
+        env.define(s.alias, self.modules[key])
+
+    def _load_module(self, path, shown):
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        module_env = Environment(self.builtins)
+        saved = (self.base_dir, self.test_mode)
+        self.base_dir, self.test_mode = os.path.dirname(path), "skip"
+        self.loading.append(path)
+        try:
+            self.execute_program(parse(source), module_env)
+        except DeltaError as err:
+            where = f" line {err.line}" if err.line else ""
+            raise DeltaRuntimeError(f"in {shown}{where}: {err.message}")
+        finally:
+            self.loading.pop()
+            self.base_dir, self.test_mode = saved
+        return {name: value for name, value in module_env.vars.items() if not name.startswith("_")}
 
     def exec_Return(self, s, env):
         raise ReturnSignal(None if s.value is None else self.eval(s.value, env))
@@ -268,6 +385,8 @@ class Interpreter:
 
     def eval_Logical(self, e, env):
         left = self.eval(e.left, env)
+        if e.op == "??":
+            return self.eval(e.right, env) if left is None else left
         if e.op == "and":
             return self.eval(e.right, env) if truthy(left) else left
         return left if truthy(left) else self.eval(e.right, env)
@@ -287,6 +406,15 @@ class Interpreter:
             return value
         obj = self.eval(target.obj, env)
         key = self.eval(target.index, env) if isinstance(target, n.Index) else target.name
+        if isinstance(target, n.Attr) and type(obj) is StructInstance:
+            if key not in obj.fields:
+                raise DeltaRuntimeError(f"{obj.type.name} has no field '{key}'"
+                                        f" (fields: {', '.join(obj.type.fields) or 'none'})")
+            value = self.eval(e.value, env)
+            if compound:
+                value = binary_op(op, obj.fields[key], value)
+            obj.fields[key] = value
+            return value
         if isinstance(target, n.Attr) and type(obj) is not dict:
             raise DeltaRuntimeError(f"cannot set field '{key}' on a {type_name(obj)}")
         value = self.eval(e.value, env)
@@ -295,10 +423,22 @@ class Interpreter:
         self.set_index(obj, key, value)
         return value
 
+    def eval_items(self, nodes, env):
+        """Evaluate call arguments / list items, expanding `...spread`."""
+        out = []
+        for node in nodes:
+            if type(node) is n.Spread:
+                value = self.eval(node.expr, env)
+                if type(value) not in (list, range, str, DSSet):
+                    raise DeltaRuntimeError(f"can only spread a list, range, string or set, not a {type_name(value)}")
+                out.extend(value)
+            else:
+                out.append(self.eval(node, env))
+        return out
+
     def eval_Call(self, e, env):
         callee = self.eval(e.callee, env)
-        args = [self.eval(a, env) for a in e.args]
-        return self.call(callee, args)
+        return self.call(callee, self.eval_items(e.args, env))
 
     def eval_Index(self, e, env):
         return self.get_index(self.eval(e.obj, env), self.eval(e.index, env))
@@ -307,7 +447,7 @@ class Interpreter:
         return self.get_attr(self.eval(e.obj, env), e.name)
 
     def eval_ListLit(self, e, env):
-        return [self.eval(item, env) for item in e.items]
+        return self.eval_items(e.items, env)
 
     def eval_MapLit(self, e, env):
         result = {}
@@ -316,7 +456,32 @@ class Interpreter:
         return result
 
     def eval_FnExpr(self, e, env):
-        return DSFunction(e.name, e.params, e.body, e.is_expr, env)
+        return DSFunction(e.name, e.params, e.body, e.is_expr, env, e.defaults, e.rest)
+
+    def eval_Match(self, e, env):
+        has_subject = e.subject is not None
+        subject = self.eval(e.subject, env) if has_subject else None
+        for arm in e.arms:
+            if arm.patterns is None:
+                hit = True
+            else:
+                hit = False
+                for pattern in arm.patterns:
+                    value = self.eval(pattern, env)
+                    if not has_subject:
+                        hit = truthy(value)
+                    elif type(value) in (range, DSSet) and type(subject) not in (range, DSSet):
+                        hit = contains(value, subject) if is_num(subject) or type(value) is DSSet else False
+                    else:
+                        hit = ds_equal(value, subject)
+                    if hit:
+                        break
+            if hit:
+                if arm.is_block:
+                    self.exec_block(arm.body, Environment(env))
+                    return None
+                return self.eval(arm.body, env)
+        return None
 
     def eval_RangeExpr(self, e, env):
         start = to_int(self.eval(e.start, env), "range start")
@@ -325,16 +490,28 @@ class Interpreter:
 
     # -- helpers ---------------------------------------------------------
 
-    def call(self, fn, args):
+    def call(self, fn, args, self_obj=None):
         if isinstance(fn, DSFunction):
-            if len(args) != len(fn.params):
-                raise DeltaRuntimeError(
-                    f"{fn.display()} expects {_count(len(fn.params), 'argument')} "
-                    f"but got {len(args)}")
+            count, most = len(args), len(fn.params)
+            if count < fn.required or (fn.rest is None and count > most):
+                if fn.rest is not None:
+                    expected = f"at least {_count(fn.required, 'argument')}"
+                elif fn.required == most:
+                    expected = _count(most, "argument")
+                else:
+                    expected = f"{fn.required} to {most} arguments"
+                raise DeltaRuntimeError(f"{fn.display()} expects {expected} but got {count}")
             self.tick()
             env = Environment(fn.closure)
+            if self_obj is not None:
+                env.vars["self"] = self_obj
             env.vars.update(zip(fn.params, args))
+            self.defer_frames.append(None)
             try:
+                for i in range(count, most):
+                    env.vars[fn.params[i]] = self.eval(fn.defaults[i], env)
+                if fn.rest is not None:
+                    env.vars[fn.rest] = list(args[most:])
                 if fn.is_expr:
                     return self.eval(fn.body, env)
                 self.exec_block(fn.body, env)
@@ -342,7 +519,15 @@ class Interpreter:
                 return r.value
             except RecursionError:
                 raise DeltaRuntimeError("stack overflow (too much recursion)")
+            finally:
+                frame = self.defer_frames.pop()
+                if frame:
+                    self.run_defers(frame)
             return None
+        if type(fn) is BoundMethod:
+            return self.call(fn.fn, args, fn.obj)
+        if type(fn) is StructType:
+            return self.construct(fn, args)
         if isinstance(fn, Builtin):
             lo, hi = fn.min_args, fn.max_args
             if len(args) < lo or (hi is not None and len(args) > hi):
@@ -363,8 +548,26 @@ class Interpreter:
                 raise DeltaRuntimeError(f"{fn.display()}: {err}")
         raise DeltaRuntimeError(f"cannot call a {type_name(fn)} (value: {repr_value(fn)})")
 
+    def construct(self, struct, args):
+        if len(args) > len(struct.fields):
+            raise DeltaRuntimeError(f"{struct.name}() takes at most "
+                                    f"{_count(len(struct.fields), 'value')} but got {len(args)}")
+        fields = dict(zip(struct.fields, args))
+        for name, default in zip(struct.fields[len(args):], struct.defaults[len(args):]):
+            if default is None:
+                missing = [f for f, d in zip(struct.fields[len(args):], struct.defaults[len(args):]) if d is None]
+                raise DeltaRuntimeError(f"{struct.name}() needs a value for "
+                                        + ", ".join(f"'{m}'" for m in missing))
+            fields[name] = self.eval(default, struct.env)
+        return StructInstance(struct, fields)
+
     def call_flex(self, fn, args):
         """Call a callback, passing only as many arguments as it accepts."""
+        if type(fn) is BoundMethod:
+            fn_ = fn.fn
+            return self.call(fn, args if fn_.rest else args[:len(fn_.params)])
+        if isinstance(fn, DSFunction) and fn.rest is not None:
+            return self.call(fn, args)
         if isinstance(fn, DSFunction):
             args = args[:len(fn.params)]
         elif isinstance(fn, Builtin) and fn.max_args is not None:
@@ -401,6 +604,31 @@ class Interpreter:
         from .stdlib import bind_method
         if type(obj) is dict and name in obj:
             return obj[name]
+        t = type(obj)
+        if t is StructInstance:
+            if name in obj.fields:
+                return obj.fields[name]
+            if name in obj.type.methods:
+                return BoundMethod(obj.type.methods[name], obj)
+            raise DeltaRuntimeError(f"{obj.type.name} has no field or method '{name}'"
+                                    f" (fields: {', '.join(obj.type.fields) or 'none'})")
+        if t is EnumType:
+            if name in obj.members:
+                return obj.members[name]
+            if name == "values":
+                members = list(obj.members.values())
+                return Builtin(f"{obj.name}.values", lambda interp: list(members), 0, 0)
+            raise DeltaRuntimeError(f"{obj.name} has no member '{name}' "
+                                    f"(members: {', '.join(obj.members)})")
+        if t is EnumValue:
+            if name == "name":
+                return obj.name
+            if name == "index":
+                return obj.index
+            raise DeltaRuntimeError(f"enum values only have .name and .index, not '{name}'")
+        if t is StructType:
+            raise DeltaRuntimeError(f"use {obj.name}(...) to make a {obj.name}; "
+                                    f"'{name}' belongs to each {obj.name}, not the struct itself")
         method = bind_method(obj, name)
         if method is not None:
             return method

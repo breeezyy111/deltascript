@@ -11,6 +11,7 @@ from .lexer import Lexer
 from .values import repr_value
 
 USAGE = """usage: delta [file.ds [args...]]
+       delta test file.ds     run the file's test blocks
        delta -e "code"
        delta --version
 
@@ -18,7 +19,10 @@ With no file, starts an interactive prompt."""
 
 
 def run_source(source, filename, argv):
-    interp = Interpreter(argv=argv)
+    base = os.path.dirname(os.path.abspath(filename)) if not filename.startswith("<") else None
+    interp = Interpreter(argv=argv, base_dir=base)
+    if base:
+        interp.loading.append(os.path.realpath(filename))
     try:
         interp.run(source)
     except DeltaError as err:
@@ -160,6 +164,15 @@ def main(argv=None):
     if first in ("-v", "--version"):
         print(f"DeltaScript {__version__}")
         return 0
+    if first == "test":
+        if len(argv) != 2:
+            print("usage: delta test file.ds", file=sys.stderr)
+            return 2
+        from .testing import run_tests
+        if sys.platform == "win32":
+            os.system("")
+        failures = run_tests(argv[1], sys.stdout, color=sys.stdout.isatty())
+        return 1 if failures else 0
     if first == "-e":
         if len(argv) < 2:
             print(USAGE, file=sys.stderr)

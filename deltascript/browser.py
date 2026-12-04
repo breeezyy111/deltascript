@@ -113,6 +113,9 @@ def install(js, run_sync):
     if getattr(js, "dsHasWebCrypto", False):
         crypto.pbkdf2 = browser_pbkdf2
 
+    from . import stdlib
+    stdlib.http_backend = browser_http
+
     last_poll = [time.monotonic()]
 
     def poll_for_ctrl_c():
@@ -135,6 +138,31 @@ def install(js, run_sync):
     getpass.getpass = lambda prompt="Password: ", stream=None: read_line(prompt, secret=True)
     time.sleep = sleep
     shutil.get_terminal_size = terminal_size
+
+
+def browser_http(method, url, body, headers):
+    """http.get/post in the browser: a synchronous request (allowed inside a Web Worker)."""
+    from js import XMLHttpRequest
+    from pyodide.ffi import JsException, to_js
+    from .errors import DeltaRuntimeError
+
+    xhr = XMLHttpRequest.new()
+    xhr.open(method, url, False)
+    for name, value in headers.items():
+        if name.lower() != "user-agent":      # browsers don't let pages change this
+            xhr.setRequestHeader(name, value)
+    try:
+        xhr.send(to_js(body) if body is not None else None)
+    except JsException:
+        raise DeltaRuntimeError(
+            f"couldn't reach {url}. Many websites block requests from other web pages (CORS); "
+            "the desktop version doesn't have this limit")
+    resp_headers = {}
+    for line in str(xhr.getAllResponseHeaders() or "").splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            resp_headers[k.strip().lower()] = v.strip()
+    return int(xhr.status), str(xhr.responseText or ""), resp_headers
 
 
 def make_shell(js):

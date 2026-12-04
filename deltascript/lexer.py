@@ -7,16 +7,16 @@ from .errors import DeltaSyntaxError
 KEYWORDS = {
     "let", "const", "fn", "return", "if", "else", "while", "for", "in",
     "break", "continue", "true", "false", "nil", "and", "or", "not",
-    "try", "catch", "throw",
+    "try", "catch", "throw", "match", "struct", "enum", "defer", "import",
 }
 
 # Longest operators first so that "**=" wins over "**" and "*".
 OPERATORS = [
-    "**=", "..=",
+    "**=", "...", "..=",
     "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "**", "..", "=>",
-    "&&", "||",
+    "&&", "||", "??",
     "+", "-", "*", "/", "%", "<", ">", "=", "!", "(", ")", "{", "}", "[",
-    "]", ",", ".", ":", ";", "?",
+    "]", ",", ".", ":", ";", "?", "|",
 ]
 
 OPERATOR_ALIASES = {"&&": "and", "||": "or"}

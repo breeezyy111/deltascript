@@ -1,0 +1,33 @@
+// Structs, enums and match: a tiny monster battle.
+enum Element { fire, water, grass }
+
+fn beats(a, b) => match a {
+    Element.fire => b == Element.grass
+    Element.water => b == Element.fire
+    Element.grass => b == Element.water
+}
+
+struct Monster {
+    name
+    element
+    health = 30
+    fn attack(other) {
+        let damage = beats(self.element, other.element) ? 12 : 6
+        other.health = math.clamp(other.health - damage, 0, 100)
+        print("{self.name} hits {other.name} for {damage} ({other.name}: {other.health} HP)")
+    }
+    fn alive() => self.health > 0
+}
+
+let a = Monster("Blaze", Element.fire)
+let b = Monster("Sprout", Element.grass, 40)
+
+let turn = 0
+while a.alive() and b.alive() {
+    let attacker = turn % 2 == 0 ? a : b
+    let defender = turn % 2 == 0 ? b : a
+    attacker.attack(defender)
+    turn += 1
+}
+let winner = a.alive() ? a : b
+print("{winner.name} wins after {turn} turns!")

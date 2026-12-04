@@ -4,7 +4,7 @@ import unittest
 from deltascript import Interpreter
 
 from deltascript.help import DOCS, help_text
-from deltascript.stdlib import GLOBALS, LIST_METHODS, MAP_METHODS, STRING_METHODS
+from deltascript.stdlib import GLOBALS, LIST_METHODS, MAP_METHODS, SET_METHODS, STRING_METHODS
 from tests.helpers import DeltaTestCase, run
 
 
@@ -16,7 +16,8 @@ class TestHelpCoverage(unittest.TestCase):
             self.assertIn(name, DOCS)
 
     def test_every_method_is_documented(self):
-        for prefix, table in (("list", LIST_METHODS), ("string", STRING_METHODS), ("map", MAP_METHODS)):
+        for prefix, table in (("list", LIST_METHODS), ("string", STRING_METHODS), ("map", MAP_METHODS),
+                              ("set", SET_METHODS)):
             for name in table:
                 self.assertIn(f"{prefix}.{name}", DOCS, f"help() has no entry for {prefix}.{name}()")
 
@@ -25,8 +26,19 @@ class TestHelpCoverage(unittest.TestCase):
         for kw in KEYWORDS:
             self.assertIn(kw, DOCS)
 
+    def test_every_module_function_is_documented(self):
+        from deltascript import Interpreter
+        from deltascript.help import MODULE_DOCS
+        interp = Interpreter(out=io.StringIO())
+        for mod in ("json", "file", "folder", "http"):
+            for name in interp.builtins.vars[mod]:
+                self.assertIn(f"{mod}.{name}", MODULE_DOCS)
+        for key in MODULE_DOCS:
+            mod, name = key.split(".", 1)
+            self.assertIn(name, interp.builtins.vars[mod], f"stale help entry {key}")
+
     def test_no_stale_entries(self):
-        tables = {"list": LIST_METHODS, "string": STRING_METHODS, "map": MAP_METHODS}
+        tables = {"list": LIST_METHODS, "string": STRING_METHODS, "map": MAP_METHODS, "set": SET_METHODS}
         for key in DOCS:
             if "." in key:
                 prefix, name = key.split(".", 1)
@@ -72,6 +84,9 @@ class TestExplain(unittest.TestCase):
         from deltascript.help import EXAMPLES, OPERATOR_DOCS
         for key in list(DOCS) + list(OPERATOR_DOCS):
             self.assertIn(key, EXAMPLES, f"explain has no example for {key}")
+        for key in EXAMPLES:
+            from deltascript.help import MODULE_DOCS
+            self.assertTrue(key in DOCS or key in OPERATOR_DOCS or key in MODULE_DOCS, f"stale example {key}")
 
     def test_examples_run_without_errors(self):
         from deltascript.help import EXAMPLES, NO_RUN, run_example

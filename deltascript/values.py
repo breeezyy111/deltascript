@@ -12,17 +12,93 @@ from .errors import DeltaRuntimeError
 
 
 class DSFunction:
-    __slots__ = ("name", "params", "body", "is_expr", "closure")
+    __slots__ = ("name", "params", "body", "is_expr", "closure", "defaults", "rest", "required")
 
-    def __init__(self, name, params, body, is_expr, closure):
+    def __init__(self, name, params, body, is_expr, closure, defaults=None, rest=None):
         self.name = name
         self.params = params
         self.body = body
         self.is_expr = is_expr
         self.closure = closure
+        self.defaults = defaults or [None] * len(params)
+        self.rest = rest
+        self.required = next((i for i, d in enumerate(self.defaults) if d is not None), len(params))
 
     def display(self):
         return f"{self.name}()" if self.name else "anonymous function"
+
+    def signature(self):
+        parts = [p if d is None else f"{p} = ..." for p, d in zip(self.params, self.defaults)]
+        if self.rest:
+            parts.append("..." + self.rest)
+        return f"{self.name or 'fn'}({', '.join(parts)})"
+
+
+class BoundMethod:
+    """A struct's method attached to one instance (`self`)."""
+    __slots__ = ("fn", "obj")
+
+    def __init__(self, fn, obj):
+        self.fn = fn
+        self.obj = obj
+
+    def display(self):
+        return f"{self.obj.type.name}.{self.fn.name}()"
+
+
+class StructType:
+    __slots__ = ("name", "fields", "defaults", "methods", "env")
+
+    def __init__(self, name, fields, defaults, methods, env):
+        self.name = name
+        self.fields = fields
+        self.defaults = defaults
+        self.methods = methods
+        self.env = env
+
+    def display(self):
+        return f"{self.name}()"
+
+
+class StructInstance:
+    __slots__ = ("type", "fields")
+
+    def __init__(self, struct_type, fields):
+        self.type = struct_type
+        self.fields = fields
+
+
+class EnumType:
+    __slots__ = ("name", "members")
+
+    def __init__(self, name, member_names):
+        self.name = name
+        self.members = {m: EnumValue(self, m, i) for i, m in enumerate(member_names)}
+
+
+class EnumValue:
+    __slots__ = ("enum", "name", "index")
+
+    def __init__(self, enum, name, index):
+        self.enum = enum
+        self.name = name
+        self.index = index
+
+
+class DSSet:
+    """A set that remembers insertion order (so printing is predictable)."""
+    __slots__ = ("items",)
+
+    def __init__(self, values=()):
+        self.items = {}
+        for v in values:
+            self.items[check_key(v, "set items")] = None
+
+    def __iter__(self):
+        return iter(list(self.items))
+
+    def __len__(self):
+        return len(self.items)
 
 
 class Builtin:
@@ -44,7 +120,7 @@ def is_num(v):
 
 
 def is_callable(v):
-    return isinstance(v, (DSFunction, Builtin))
+    return isinstance(v, (DSFunction, Builtin, BoundMethod, StructType))
 
 
 def type_name(v):
@@ -63,6 +139,16 @@ def type_name(v):
         return "map"
     if t is range:
         return "range"
+    if t is StructInstance:
+        return v.type.name
+    if t is EnumValue:
+        return v.enum.name
+    if t is StructType:
+        return "struct"
+    if t is EnumType:
+        return "enum"
+    if t is DSSet:
+        return "set"
     if is_callable(v):
         return "function"
     return t.__name__
@@ -126,20 +212,32 @@ def repr_value(v, _seen=None):
         return f"<fn {v.name}>" if v.name else "<fn>"
     if isinstance(v, Builtin):
         return f"<builtin {v.name}>"
+    if type(v) is BoundMethod:
+        return f"<method {v.obj.type.name}.{v.fn.name}>"
+    if type(v) is StructType:
+        return f"<struct {v.name}>"
+    if type(v) is EnumType:
+        return f"<enum {v.name}>"
+    if type(v) is EnumValue:
+        return f"{v.enum.name}.{v.name}"
     _seen = _seen or set()
     if id(v) in _seen:
         return "[...]" if type(v) is list else "{...}"
     _seen = _seen | {id(v)}
     if type(v) is list:
         return "[" + ", ".join(repr_value(x, _seen) for x in v) + "]"
-    if type(v) is dict:
-        if not v:
-            return "{}"
+    if type(v) is DSSet:
+        return "set(" + ", ".join(repr_value(x, _seen) for x in v.items) + ")"
+    if type(v) in (dict, StructInstance):
+        fields = v if type(v) is dict else v.fields
+        prefix = "" if type(v) is dict else v.type.name + " "
+        if not fields:
+            return prefix + "{}"
         items = []
-        for k, val in v.items():
+        for k, val in fields.items():
             key = k if type(k) is str and _is_identifier(k) else repr_value(k)
             items.append(f"{key}: {repr_value(val, _seen)}")
-        return "{ " + ", ".join(items) + " }"
+        return prefix + "{ " + ", ".join(items) + " }"
     return str(v)
 
 
@@ -159,7 +257,13 @@ def ds_equal(a, b):
         return len(a) == len(b) and all(ds_equal(x, y) for x, y in zip(a, b))
     if type(a) is dict:
         return a.keys() == b.keys() and all(ds_equal(a[k], b[k]) for k in a)
-    if isinstance(a, (DSFunction, Builtin)):
+    if type(a) is StructInstance:
+        return a.type is b.type and ds_equal(a.fields, b.fields)
+    if type(a) is DSSet:
+        return a.items.keys() == b.items.keys()
+    if type(a) is BoundMethod:
+        return a.fn is b.fn and a.obj is b.obj
+    if isinstance(a, (DSFunction, Builtin, StructType, EnumType, EnumValue)):
         return a is b
     return a == b
 
@@ -186,9 +290,10 @@ def ds_cmp(a, b):
     return 0
 
 
-def check_key(k):
-    if k is not None and type(k) not in (str, int, float, bool):
-        raise DeltaRuntimeError(f"map keys must be strings, numbers, bools or nil, not {type_name(k)}")
+def check_key(k, what="map keys"):
+    if k is not None and type(k) not in (str, int, float, bool, EnumValue):
+        raise DeltaRuntimeError(f"{what} must be strings, numbers, bools, enum values or nil, "
+                                f"not {type_name(k)}")
     return k
 
 
@@ -203,6 +308,8 @@ def contains(container, item):
         return check_key(item) in container
     if type(container) is range:
         return is_num(item) and item in container
+    if type(container) is DSSet:
+        return check_key(item, "set items") in container.items
     raise DeltaRuntimeError(f"cannot use 'in' with a {type_name(container)}")
 
 

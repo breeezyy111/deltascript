@@ -33,7 +33,8 @@ class TestEveryCommandRuns(unittest.TestCase):
         results = d.run_self_tests()
         failed = [(name, got, exp) for name, ok, got, exp in results if not ok]
         self.assertEqual(failed, [])
-        self.assertIn("25/25 passed", d.d_selftest([]))
+        n = len(d.SELF_TESTS)
+        self.assertIn(f"{n}/{n} passed", d.d_selftest([]))
 
     def test_bench(self):
         self.assertIn("Score", d.d_bench([]))

@@ -1,0 +1,16 @@
+// A small module: import it with  import "lib/stats.ds"
+fn mean(...nums) => nums.sum() / nums.len()
+
+fn median(list) {
+    let sorted = list.sort()
+    let mid = floor(sorted.len() / 2)
+    return sorted.len() % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+fn _helper() => "names starting with _ stay private"
+
+test "mean" { assert_eq(mean(1, 2, 3), 2) }
+test "median" {
+    assert_eq(median([3, 1, 2]), 2)
+    assert_eq(median([4, 1, 2, 3]), 2.5)
+}

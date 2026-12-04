@@ -75,6 +75,7 @@ class Shell:
             "hdisplay": self.cmd_hdisplay,
             "hckdisplay": self.cmd_hckdisplay,
             "run": self.cmd_run,
+            "test": self.cmd_test,
             "files": self.cmd_files,
         }
         from .diagnostics import DIAGNOSTICS
@@ -86,6 +87,8 @@ class Shell:
     def is_command(self, line):
         words = line.split(maxsplit=1)
         if not words or (words[0] not in self.commands and words[0] not in self.user_commands):
+            return False
+        if words[0] == "test" and len(words) == 2 and words[1][:1] in "\"'":
             return False
         if words[0] in RAW_COMMANDS:
             return len(words) == 1 or not words[1].startswith("(")
@@ -105,6 +108,8 @@ class Shell:
 
     def _looks_like_command_args(self, rest):
         # `add = 5`, `help("x")`, `add.len`... are DeltaScript code, not commands.
+        if rest[0] == "/" and len(rest) > 1 and rest[1] not in " =/*":
+            return True          # an absolute path like /home/me/file.ds
         if rest[0] in "=(.[,:?*/%<>!+)" or rest.startswith(("-=", "- ")):
             return False
         return True
@@ -298,13 +303,25 @@ class Shell:
         _require_file(path)
         with open(path, encoding="utf-8") as f:
             source = f.read()
+        interp = Interpreter(out=self.out, argv=args[1:], base_dir=os.path.dirname(os.path.abspath(path)))
+        interp.loading.append(os.path.realpath(path))
         try:
-            Interpreter(out=self.out, argv=args[1:]).run(source)
+            interp.run(source)
         except DeltaError as err:
             self.say(format_error(err, source, path))
         except ExitSignal as sig:
             if sig.code:
                 self.say(f"({path} stopped with exit code {sig.code})")
+
+    def cmd_test(self, args):
+        from .testing import run_tests
+        if len(args) != 1:
+            raise CommandError("usage: test <file.ds>   (runs the test blocks in that file)")
+        path = args[0]
+        if not os.path.exists(path) and os.path.isfile(path + ".ds"):
+            path += ".ds"
+        run_tests(path, self.out)
+        self.out.write(self.color_code())
 
     def cmd_files(self, args):
         folder = args[0] if args else "."
